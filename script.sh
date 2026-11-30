@@ -1,26 +1,225 @@
 #!/bin/bash
+# Collects Unraid status, decides what the e-paper pet should show, and sends it to the display.
+#
+#   script.sh            run forever, every $INTERVAL s   (User Scripts: "At Startup of Array")
+#   script.sh goodbye    mark a clean shutdown + wave bye  (User Scripts: "At Stopping of Array")
+#   script.sh dry-run    print one payload and exit, changes nothing
+#
+# Settings: copy epaper.cfg.example to $CONFIG and edit it.
 
-ESP32_IP="192.168.1.5"
-PORT="80"
+CONFIG=${CONFIG:-/boot/config/plugins/epaper-dashboard/epaper.cfg}
+[ -f "$CONFIG" ] && . "$CONFIG"
 
-get_system_stats() {
-    CPU_USAGE=$(top -bn1 | grep "Cpu(s)" | sed "s/.*, *\([0-9]*\.[0-9]*\)%* id.*/\1/" | awk '{print 100 - $1}')
-    RAM_USAGE=$(free | grep Mem | awk '{print ($3/$2 * 100.0)}')
-    TEMP=$(sensors | grep -m 1 'CPU' | awk '{print $3}' | tr -d '+°C')
-    # Match the exact mount point, so /mnt/disk1 doesn't also match /mnt/disk10
-    DISK_CACHE=$(df -P | awk '$6=="/mnt/cache"{print $5}' | tr -d '%')
-    DISK_01=$(df -P | awk '$6=="/mnt/disk1"{print $5}' | tr -d '%')
-    DISK_02=$(df -P | awk '$6=="/mnt/disk2"{print $5}' | tr -d '%')
+: "${ESP32_IP:=192.168.1.5}"
+: "${MAIN_DISK:=disk2}" "${BACKUP_DISK:=disk1}" "${CACHE_DISK:=cache}"
+: "${INTERVAL:=300}" "${NIGHT_START:=1}" "${NIGHT_END:=7}"
+: "${BACKUP_EVENTS:=Backup|Appdata Backup}"   # notification "event" names of the backup jobs
+: "${BACKUP_MAX_DAYS:=8}" "${HDD_HOT:=50}" "${SSD_HOT:=70}" "${CPU_HOT:=80}" "${FULL_PCT:=90}"
+: "${CPU_SENSOR:=CPU}"                         # first `sensors` line matching this is the CPU temp
+: "${PLEX_URL:=}" "${PLEX_TOKEN:=}" "${LATITUDE:=}" "${LONGITUDE:=}"
+: "${EMHTTP:=/var/local/emhttp}" "${NOTIFY_DIR:=/tmp/notifications}"
+: "${STATE_DIR:=/mnt/cache/appdata/epaper-dashboard}"
 
-    UPTIME=$(uptime -p | sed 's/;/,/g')
-
-    echo "CPU=$CPU_USAGE;RAM=$RAM_USAGE;TEMP=$TEMP;CACHE=$DISK_CACHE;DISK01=$DISK_01;DISK02=$DISK_02;UPTIME=$UPTIME"
+now() { echo "${NOW:-$(date +%s)}"; }       # NOW is overridable for tests
+hm() { date -d "@$1" +%H:%M; }
+dow_hm() { date -d "@$1" '+%a %H:%M'; }
+ago() {
+    local s=$(( $(now) - $1 ))
+    if   [ $s -lt 3600 ];  then echo "$(( s / 60 ))m ago"
+    elif [ $s -lt 86400 ]; then echo "$(( s / 3600 ))h ago"
+    else echo "$(( s / 86400 ))d ago"; fi
 }
 
-while true; do
-    STATS=$(get_system_stats)
-    curl --silent --data "plain=$STATS" "http://$ESP32_IP:$PORT/stats"
-    
-    # Update every hour
-    sleep 3600
-done
+disk() {  # disk <section> <field>  ->  value from disks.ini
+    awk -v s="[\"$1\"]" -v k="$2" '$0==s{f=1;next} /^\[/{f=0}
+        f && index($0, k "=")==1 {v=substr($0, length(k)+2); gsub(/"/,"",v); print v; exit}' "$EMHTTP/disks.ini"
+}
+used_pct() { local u s; u=$(disk "$1" fsUsed); s=$(disk "$1" fsSize); [ -n "$s" ] && [ "$s" -gt 0 ] && echo $(( u * 100 / s )); }
+
+disks_table() {  # name status numErrors temp rotational, one line per present disk
+    awk '/^\["/ {if (n) print n, st, err, t, rot; n=substr($0,3,length($0)-4); st=err=t=rot="-"; next}
+        {k=substr($0,1,index($0,"=")-1); v=substr($0,index($0,"=")+1); gsub(/"/,"",v); if (v=="") v="-"}
+        k=="status"{st=v} k=="numErrors"{err=v} k=="temp"{t=v} k=="rotational"{rot=v}
+        END{if (n) print n, st, err, t, rot}' "$EMHTTP/disks.ini" | grep -v ' DISK_NP'
+}
+
+notifications() {  # ts|event|importance|subject|unread   for every unread and archived notification
+    for f in "$NOTIFY_DIR"/unread/*.notify "$NOTIFY_DIR"/archive/*.notify; do
+        [ -f "$f" ] || continue
+        awk -v u="$([[ $f == */unread/* ]] && echo 1 || echo 0)" '
+            {k=substr($0,1,index($0,"=")-1); v=substr($0,index($0,"=")+1); gsub(/^"|"$/,"",v); a[k]=v}
+            END{print a["timestamp"] "|" a["event"] "|" a["importance"] "|" a["subject"] "|" u}' "$f"
+    done
+}
+
+record_backups() {  # keep every backup result in $STATE_DIR/backups.log (ts|event|1 ok / 0 failed)
+    local log="$STATE_DIR/backups.log"
+    touch "$log"
+    notifications | awk -F'|' -v ev="$BACKUP_EVENTS" '
+        BEGIN{n=split(ev, e, "|"); for (i=1;i<=n;i++) want[e[i]]=1}
+        want[$2] {print $1 "|" $2 "|" ($3=="alert" || $3=="warning" ? 0 : 1)}' | cat "$log" - | sort -u -t'|' -k1,2 > "$log.new"
+    cmp -s "$log" "$log.new" && rm "$log.new" || mv "$log.new" "$log"   # write only when changed
+}
+
+streak() {  # last 8 weeks, oldest first: 1 = all OK, 0 = a failure, - = no backup that week
+    awk -F'|' -v now="$(now)" '{w=int((now-$1)/604800); if (w<8) {if ($3=="0") bad[w]=1; else ok[w]=1}}
+        END{for (w=7;w>=0;w--) printf "%s", (bad[w] ? "0" : ok[w] ? "1" : "-"); print ""}' "$STATE_DIR/backups.log"
+}
+
+weather() {  # cached for 30 min: "temp code is_day"
+    [ -n "$LATITUDE" ] && [ -n "$LONGITUDE" ] || return
+    local f="$STATE_DIR/weather" json
+    if [ ! -f "$f" ] || [ $(( $(now) - $(stat -c %Y "$f") )) -gt 1800 ]; then
+        json=$(curl -s -m 10 "https://api.open-meteo.com/v1/forecast?latitude=$LATITUDE&longitude=$LONGITUDE&current=temperature_2m,weather_code,is_day")
+        local t c d
+        t=$(echo "$json" | grep -o '"temperature_2m":-\?[0-9.]*' | tail -1 | cut -d: -f2)
+        c=$(echo "$json" | grep -o '"weather_code":[0-9]*' | tail -1 | cut -d: -f2)
+        d=$(echo "$json" | grep -o '"is_day":[01]' | tail -1 | cut -d: -f2)
+        [ -n "$t" ] && [ -n "$c" ] && echo "${t%.*} $c ${d:-1}" > "$f"
+    fi
+    cat "$f" 2>/dev/null
+}
+
+weather_word() {
+    case $1 in
+        0|1) echo CLEAR ;; 2|3) echo CLOUDY ;; 45|48) echo FOG ;;
+        5[1-9]|6[0-7]|8[0-2]) echo RAIN ;; 7[1-7]|85|86) echo SNOW ;; 9[5-9]) echo STORM ;; *) echo "" ;;
+    esac
+}
+
+build() {  # prints the payload; $1 = mode (loop|goodbye)
+    local t; t=$(now)
+    mkdir -p "$STATE_DIR"
+    record_backups
+
+    # --- measurements ---
+    local cpu ram ctemp up apps
+    cpu=$(top -bn1 2>/dev/null | awk '/Cpu\(s\)/{for (i=1;i<=NF;i++) if ($i ~ /^id/) print int(100 - $(i-1))}')
+    ram=$(free 2>/dev/null | awk '/^Mem:/{print int($3 * 100 / $2)}')
+    ctemp=$(sensors 2>/dev/null | grep -m1 "$CPU_SENSOR" | grep -o '+[0-9]*' | head -1 | tr -d +)
+    up=$(awk '{d=int($1/86400); h=int($1%86400/3600); print d "D " h "H"}' /proc/uptime 2>/dev/null)
+    apps=$(docker ps -q 2>/dev/null | wc -l)/$(docker ps -aq 2>/dev/null | wc -l)
+    local main_pct main_temp cache_pct
+    main_pct=$(used_pct "$MAIN_DISK"); main_temp=$(disk "$MAIN_DISK" temp); cache_pct=$(used_pct "$CACHE_DISK")
+
+    # --- problems: "title|subtitle|small line" ---
+    local alerts=() warns=()
+    while read -r name st err temp rot; do
+        [ "$st" != "DISK_OK" ] && alerts+=("Disk problem|$name: ${st#DISK_}|CHECK MAIN > ARRAY DEVICES")
+        [ "$err" != "0" ] && [ "$err" != "-" ] && alerts+=("Disk errors|$name: $err read/write errors|CHECK SMART")
+        if [[ "$temp" =~ ^[0-9]+$ ]]; then
+            local lim=$HDD_HOT; [ "$rot" = "0" ] && lim=$SSD_HOT
+            [ "$temp" -ge "$lim" ] && warns+=("Running hot|$name at ${temp}C|LIMIT ${lim}C")
+        fi
+    done < <(disks_table)
+    local ok_ts="" ev
+    IFS='|' read -ra evs <<< "$BACKUP_EVENTS"
+    for ev in "${evs[@]}"; do
+        local last last_ok
+        last=$(grep "|$ev|" "$STATE_DIR/backups.log" | sort -n | tail -1)
+        last_ok=$(grep "|$ev|1$" "$STATE_DIR/backups.log" | sort -n | tail -1 | cut -d'|' -f1)
+        if [ -n "$last" ] && [ "${last##*|}" = "0" ]; then
+            alerts+=("Backup failed|${ev% Backup} - $(dow_hm "${last%%|*}")|CHECK THE BACKUP LOG")
+        elif [ -n "$last_ok" ] && [ $(( t - last_ok )) -gt $(( BACKUP_MAX_DAYS * 86400 )) ]; then
+            alerts+=("Backup overdue|$ev: last OK $(ago "$last_ok")|NO BACKUP IN $BACKUP_MAX_DAYS DAYS")
+        fi
+        if [ -n "$last_ok" ] && { [ -z "$ok_ts" ] || [ "$last_ok" -lt "$ok_ts" ]; }; then ok_ts=$last_ok; fi
+    done
+    while IFS='|' read -r nts nev nimp nsub nunread; do   # other unread alerts from Unraid itself
+        [[ "|$BACKUP_EVENTS|" == *"|$nev|"* ]] && continue
+        [ "$nimp" = "alert" ] && [ "$nunread" = 1 ] && alerts+=("Unraid alert|$nsub|$nev")
+    done < <(notifications)
+    [[ "$ctemp" =~ ^[0-9]+$ ]] && [ "$ctemp" -ge "$CPU_HOT" ] && warns+=("Running hot|CPU at ${ctemp}C|LIMIT ${CPU_HOT}C")
+    [ -n "$cache_pct" ] && [ "$cache_pct" -ge "$FULL_PCT" ] && warns+=("Almost full|Cache ${cache_pct}% used|RUN THE MOVER?")
+    [ -n "$main_pct" ] && [ "$main_pct" -ge "$FULL_PCT" ] && warns+=("Almost full|Main disk ${main_pct}% used|TIME FOR A BIGGER DISK")
+
+    # --- backup in progress: the backup disk only spins for backups ---
+    local busy="" spin="$STATE_DIR/backup_spin"
+    if [ "$(disk "$BACKUP_DISK" spundown)" = "0" ]; then
+        local used; used=$(disk "$BACKUP_DISK" fsUsed)
+        [ -f "$spin" ] || echo "$t $used" > "$spin"
+        read -r s0 u0 < "$spin"
+        local gb=$(( (used - u0) / 1048576 )); [ $gb -lt 0 ] && gb=0
+        busy="Backing up|Since $(hm "$s0")   +$gb GB|BACKUP DISK $(disk "$BACKUP_DISK" temp)C"
+    else
+        rm -f "$spin"
+    fi
+
+    # --- crashed recently? (set at startup when no goodbye was recorded) ---
+    local hurt="" crash="$STATE_DIR/crashed"
+    if [ -f "$crash" ]; then
+        read -r cts dts < "$crash"
+        if [ $(( t - dts )) -lt 43200 ]; then
+            hurt="I fell over|Last seen $(hm "$cts")|UNCLEAN REBOOT - CHECK THE LOGS"
+        else rm -f "$crash"; fi
+    fi
+
+    # --- Plex ---
+    local streams=0 trans=0 xml
+    if [ -n "$PLEX_URL" ] && [ -n "$PLEX_TOKEN" ]; then
+        xml=$(curl -s -m 5 -H "X-Plex-Token: $PLEX_TOKEN" "$PLEX_URL/status/sessions")
+        streams=$(echo "$xml" | grep -o '<MediaContainer size="[0-9]*"' | grep -o '[0-9]*$' | head -1)
+        trans=$(echo "$xml" | grep -o '<TranscodeSession' | wc -l)
+        : "${streams:=0}"
+    fi
+
+    # --- weather: words for the small line, accessories for the pet ---
+    local wtemp wcode wday wword="" acc=""
+    read -r wtemp wcode wday <<< "$(weather)"
+    if [ -n "$wcode" ]; then
+        wword=$(weather_word "$wcode")
+        case $wword in RAIN|STORM) acc=umbrella ;; esac
+        { [ "$wword" = SNOW ] || [ "$wtemp" -le 0 ]; } && acc="${acc:+$acc,}frost"
+        [ "$wword" = CLEAR ] && [ "$wday" = 1 ] && [ "$wtemp" -ge 18 ] && acc="${acc:+$acc,}shades"
+    fi
+    local outside=""; [ -n "$wtemp" ] && outside="   OUT ${wtemp}C $wword"
+
+    # --- pick one state, most important first ---
+    local mood dark=0 line hour; hour=$(date -d "@$t" +%-H)
+    local backups="No backup seen yet"; [ -n "$ok_ts" ] && backups="Backups OK, $(ago "$ok_ts")"
+    local main=""
+    [ -n "$main_pct" ] && main="MAIN ${main_pct}% ${main_temp}C"
+    [ -n "$main_pct" ] && [ "$main_temp" = "*" ] && main="MAIN ${main_pct}% ASLEEP"
+    [ -z "$main" ] && outside=${outside#   }
+    if [ "$1" = goodbye ]; then mood=wave; line="See you soon|Shut down at $(hm "$t")|CLEAN SHUTDOWN - BACK WHEN THE ARRAY STARTS"
+    elif [ ${#alerts[@]} -gt 0 ]; then
+        mood=panic; dark=1; line=${alerts[0]}
+        [ ${#alerts[@]} -gt 1 ] && line="${line}   +$(( ${#alerts[@]} - 1 )) MORE"
+    elif [ -n "$hurt" ]; then mood=hurt; line=$hurt
+    elif [ ${#warns[@]} -gt 0 ]; then mood=warn; line=${warns[0]}
+        [ ${#warns[@]} -gt 1 ] && line="${line}   +$(( ${#warns[@]} - 1 )) MORE"
+    elif [ -n "$busy" ]; then mood=busy; line=$busy
+    elif [ "$streams" -gt 0 ]; then mood=popcorn
+        line="Movie night|$streams watching on Plex|$trans TRANSCODING$outside"
+    elif [ "$hour" -ge "$NIGHT_START" ] && [ "$hour" -lt "$NIGHT_END" ]; then
+        mood=sleep; line="Sleeping|Until $NIGHT_END:00 - all good|$backups"
+    else mood=happy; line="All good|$backups|$main$outside"; fi
+
+    IFS='|' read -r t1 t2 t3 <<< "$line"
+    { echo "MOOD=$mood"; echo "DARK=$dark"; echo "T1=$t1"; echo "T2=$t2"; echo "T3=$t3"
+      echo "C1=CPU|${cpu:---}%"; echo "C2=CPU TEMP|${ctemp:---}C"; echo "C3=RAM|${ram:---}%"; echo "C4=CACHE|${cache_pct:---}%"
+      echo "UP=${up:---}"; echo "APPS=${apps:---}"; echo "STREAK=$(streak)"; echo "ACC=$acc"; echo "TIME=$(hm "$t")"
+    } | LC_ALL=C tr -cd '\n\40-\176'   # the display fonts are plain ASCII
+}
+
+send() { curl -s -m 15 -H 'Content-Type: text/plain' --data-binary @- "http://$ESP32_IP/stats" > /dev/null; }
+
+case "$1" in
+    dry-run)
+        tmp=$(mktemp -d); [ -d "$STATE_DIR" ] && cp -r "$STATE_DIR"/. "$tmp"/; STATE_DIR=$tmp
+        build loop; rm -rf "$tmp" ;;
+    goodbye)
+        mkdir -p "$STATE_DIR"; touch "$STATE_DIR/clean"; build goodbye | send ;;
+    *)
+        mkdir -p "$STATE_DIR"
+        # Fresh boot without a goodbye from the last shutdown = it crashed. Remember when it was last seen.
+        if [ "$(cut -d. -f1 /proc/uptime)" -lt 1800 ] && [ -f "$STATE_DIR/heartbeat" ] && [ ! -f "$STATE_DIR/clean" ]; then
+            echo "$(cat "$STATE_DIR/heartbeat") $(now)" > "$STATE_DIR/crashed"
+        fi
+        rm -f "$STATE_DIR/clean"
+        while true; do
+            build loop | send
+            now > "$STATE_DIR/heartbeat"
+            sleep "$INTERVAL"
+        done ;;
+esac

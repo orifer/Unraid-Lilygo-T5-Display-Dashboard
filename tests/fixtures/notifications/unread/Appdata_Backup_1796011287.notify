@@ -1,0 +1,6 @@
+timestamp=1796011287
+event="Appdata Backup"
+subject="[AppdataBackup] Error!"
+description="Please check the backup log!"
+importance="alert"
+link="/Settings/AB.Main"

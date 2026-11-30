@@ -1,6 +1,10 @@
-"""Render the e-paper dashboard to a PNG on the PC, using the real Adafruit GFX font data
-and the same cursor/glyph rules as Adafruit_GFX.cpp. drawStats() below is a line-by-line
-transcription of the sketch. Usage: python render_dashboard.py [out.png]"""
+"""Preview the e-paper screen on a PC, pixel for pixel: real Adafruit GFX font data, ports of
+its text and shape routines, and a line-by-line copy of the sketch's drawScreen().
+
+    python render_dashboard.py [payload.txt] [out.png]     (payload: what script.sh dry-run prints)
+    python render_dashboard.py --stale payload.txt out.png (the board's no-data screen)
+
+Keep drawScreen() and friends in sync with the sketch."""
 import re, struct, sys, zlib
 from pathlib import Path
 
@@ -184,63 +188,187 @@ class Display:
             + chunk(b"IDAT", zlib.compress(rows, 9)) + chunk(b"IEND", b""))
 
 
-MonoBold9 = load_font("FreeMonoBold9pt7b")
-SansBold12 = load_font("FreeSansBold12pt7b")
-Mono9 = load_font("FreeMono9pt7b")
+
+SB18, SB12, SB9 = (load_font(f"FreeSansBold{s}pt7b") for s in (18, 12, 9))
+S9, THUMB = load_font("FreeSans9pt7b"), load_font("TomThumb")
+TITLE, SUB, SMALL, VALUE = [SB18, SB12, SB9], [S9, THUMB], [THUMB], [SB12, SB9]
+BLACK, WHITE = 1, 0
 
 
-def parseStat(text, key):  # String::toInt -> leading integer part
-    i = text.find(key)
-    if i == -1:
-        return 0
-    end = text.find(";", i + len(key) + 1)
-    m = re.match(r"\s*-?\d+", text[i + len(key) + 1:end if end != -1 else None])
-    return int(m.group()) if m else 0
-
-
-def parseUptime(text):
-    i = text.find("UPTIME=")
-    if i == -1:
+def field(p, key):
+    k = key + "="
+    i = 0 if p.startswith(k) else p.find("\n" + k)
+    if i < 0:
         return ""
-    end = text.find(";", i + 7)
-    return text[i + 7:end if end != -1 else None]
+    if p[i] == "\n":
+        i += 1
+    i += len(k)
+    e = p.find("\n", i)
+    return p[i:e if e >= 0 else None].strip()
 
 
-def drawLabelAndBar(d, x, y, label, percent, barWidth, capacity):
-    d.setCursor(x, y); d.setFont(Mono9); d.print(label); d.setFont(None)
-    filled = int(percent / 100.0 * barWidth)
-    d.drawRect(x, y + 8, barWidth, 8); d.fillRect(x, y + 8, filled, 8)
-    d.setFont(None); d.setCursor(x + barWidth - 28, y); d.print(capacity)
+def textW(f, s):
+    return sum(f["gl"][ord(c) - f["first"]][3] for c in s if f["first"] <= ord(c) < f["first"] + len(f["gl"]))
 
 
-def drawStats(d, text):
-    cpu, ram, temp = parseStat(text, "CPU"), parseStat(text, "RAM"), parseStat(text, "TEMP")
-    diskCache, disk01, disk02 = parseStat(text, "CACHE"), parseStat(text, "DISK01"), parseStat(text, "DISK02")
-    uptime = parseUptime(text)
-    leftX, rightX, barWidth = 8, d.width // 2 + 5, 110
+def fitText(d, x, y, maxW, s, fonts, color, align=0):
+    f = next((f for f in fonts if textW(f, s) <= maxW), fonts[-1])
+    if textW(f, s) > maxW:
+        while s and textW(f, s + "..") > maxW:
+            s = s[:-1]
+        s += ".."
+    w = textW(f, s)
+    d.setFont(f); d.setTextColor(color)
+    d.setCursor(x - (w if align == 2 else w // 2 if align == 1 else 0), y)
+    d.print(s)
 
-    d.drawLine(55, 10, 55, 62); d.drawLine(8, 62, 115, 62)
-    d.setFont(MonoBold9); d.setCursor(leftX, 20); d.print("CPU")
-    d.setCursor(leftX + 60, 20); d.print("TEMP")
-    d.setCursor(leftX + 5, 50); d.setFont(SansBold12); d.print(cpu)
-    d.setCursor(leftX + 33, 50); d.setFont(None); d.print("%")
-    d.setCursor(75, 44); d.setFont(SansBold12); d.print(temp)
-    d.setCursor(103, 50); d.setFont(None); d.print("C")
-    d.setCursor(leftX, 75); d.setFont(MonoBold9); d.print("RAM"); d.setFont(None)
-    filled = int(ram / 100.0 * barWidth)
-    d.drawRect(leftX, 85, barWidth, 16); d.fillRect(leftX, 85, filled, 16)
-    d.setFont(None); d.setCursor(88, 76); d.print("64 GB")
-    drawLabelAndBar(d, rightX, 15, "CACHE", diskCache, barWidth, "1 TB")
-    drawLabelAndBar(d, rightX, 50, "DISK01", disk01, barWidth, "8 TB")
-    drawLabelAndBar(d, rightX, 85, "DISK02", disk02, barWidth, "18 TB")
-    d.setCursor(leftX, d.height - 10); d.print(uptime)
 
+def thick(d, x0, y0, x1, y1, w, c):
+    for o in range(-(w // 2), w - w // 2):
+        if abs(x1 - x0) > abs(y1 - y0):
+            d.drawLine(x0, y0 + o, x1, y1 + o, c)
+        else:
+            d.drawLine(x0 + o, y0, x1 + o, y1, c)
+
+
+def hatch(d, x, y, w, h, step, c):
+    for yy in range(y, y + h):
+        for xx in range(x, x + w):
+            if (xx + yy) % step == 0:
+                d.drawPixel(xx, yy, c)
+
+
+def drawPet(d, mood, acc, eyesShut, dark):
+    fg, bg = (WHITE, BLACK) if dark else (BLACK, WHITE)
+    if "umbrella" in acc:
+        d.fillCircle(35, 16, 15, fg)
+        d.fillRect(19, 17, 33, 16, bg)
+        for sx in (25, 35, 45): d.fillCircle(sx, 16, 4, bg)
+        d.drawFastVLine(35, 0, 2, fg)
+        for i in range(3): d.drawLine(5, 22 + i * 14, 3, 27 + i * 14, fg)
+
+    d.fillRoundRect(12, 18, 46, 48, 6, fg)
+    d.fillRoundRect(17, 23, 36, 24, 5, bg)
+    d.fillRect(18, 52, 34, 2, bg)
+    d.fillRect(18, 57, 34, 2, bg)
+    d.fillCircle(50, 61, 1, bg)
+    d.fillRect(19, 66, 8, 5, fg)
+    d.fillRect(43, 66, 8, 5, fg)
+
+    if "frost" in acc:
+        d.fillRoundRect(9, 12, 52, 11, 5, fg); d.fillRoundRect(10, 13, 50, 9, 4, bg)
+        d.fillCircle(22, 22, 2, bg); d.fillCircle(41, 23, 2, bg)
+        for px, py in ((4, 8), (4, 34), (5, 58)):
+            d.drawFastHLine(px - 2, py, 5, fg); d.drawFastVLine(px, py - 2, 5, fg)
+
+    for ex in (27, 43):
+        if mood == "gone": break
+        if eyesShut: d.fillRect(ex - 3, 32, 7, 2, fg)
+        elif mood == "sleep": d.drawCircleHelper(ex, 30, 4, 4 | 8, fg)
+        elif mood == "panic":
+            thick(d, ex - 3, 29, ex + 3, 35, 2, fg); thick(d, ex - 3, 35, ex + 3, 29, 2, fg)
+        elif mood == "busy": d.fillRect(ex - 4, 31, 8, 3, fg)
+        elif mood == "hurt":
+            d.drawCircle(ex, 32, 4, fg); d.drawCircle(ex, 32, 1, fg)
+        elif mood == "popcorn":
+            d.fillCircle(ex, 30, 3, fg); d.drawPixel(ex, 28, bg)
+        else:
+            d.fillCircle(ex, 32, 3, fg); d.drawPixel(ex + 1, 31, bg)
+    if "shades" in acc and mood != "gone":
+        d.fillRoundRect(21, 28, 12, 8, 3, fg); d.fillRoundRect(37, 28, 12, 8, 3, fg)
+        d.fillRect(33, 30, 4, 2, fg); d.drawPixel(24, 30, bg); d.drawPixel(40, 30, bg)
+
+    if mood in ("happy", "wave"):
+        d.drawCircleHelper(35, 36, 6, 4 | 8, fg); d.drawCircleHelper(35, 36, 5, 4 | 8, fg)
+    elif mood in ("warn", "busy"): d.fillRect(31, 41, 8, 2, fg)
+    elif mood == "panic": d.drawCircle(35, 41, 3, fg)
+    elif mood == "sleep": d.drawCircleHelper(35, 39, 2, 4 | 8, fg)
+    elif mood == "hurt":
+        for x in range(29, 41, 4):
+            d.drawLine(x, 42, x + 2, 40, fg); d.drawLine(x + 2, 40, x + 4, 42, fg)
+    elif mood == "popcorn": d.drawCircleHelper(35, 37, 4, 4 | 8, fg)
+
+    if mood in ("warn", "panic"):
+        d.fillCircle(61, 26, 2, fg); d.fillTriangle(59, 25, 63, 25, 61, 20, fg)
+    if mood == "sleep":
+        d.setFont(SB9); d.setTextColor(fg); d.setCursor(61, 14); d.print("z")
+    if mood == "wave":
+        thick(d, 12, 40, 4, 26, 3, fg); thick(d, 58, 40, 66, 26, 3, fg)
+    if mood == "hurt":
+        thick(d, 46, 14, 58, 26, 7, fg); thick(d, 58, 14, 46, 26, 7, fg)
+        thick(d, 46, 14, 58, 26, 3, bg); thick(d, 58, 14, 46, 26, 3, bg)
+    if mood == "popcorn":
+        for kx, ky in ((24, 48), (30, 45), (36, 47), (42, 44), (47, 48), (33, 42), (40, 41)):
+            d.fillCircle(kx, ky, 4, bg); d.drawCircle(kx, ky, 4, fg)
+        d.fillTriangle(20, 50, 50, 50, 45, 74, bg); d.fillTriangle(20, 50, 25, 74, 45, 74, bg)
+        d.drawLine(20, 50, 25, 74, fg); d.drawLine(50, 50, 45, 74, fg)
+        d.drawFastHLine(20, 50, 31, fg); d.drawFastHLine(25, 74, 21, fg)
+        thick(d, 28, 51, 30, 73, 3, fg); thick(d, 35, 51, 35, 73, 3, fg); thick(d, 42, 51, 40, 73, 3, fg)
+    if mood == "gone":
+        hatch(d, 12, 18, 46, 53, 3, bg)
+        d.setFont(SB12); d.setTextColor(fg); d.setCursor(28, 43); d.print("?")
+
+
+def drawScreen(d, p, stale=False, eyesShut=False):
+    mood = "gone" if stale else field(p, "MOOD")
+    dark = stale or field(p, "DARK") == "1"
+    fg = WHITE if dark else BLACK
+    d.fillScreen(WHITE)
+    if dark: d.fillRect(0, 0, d.width, 76, BLACK)
+
+    drawPet(d, mood, field(p, "ACC"), eyesShut, dark)
+    fitText(d, 70, 30, 178, "No data" if stale else field(p, "T1"), TITLE, fg)
+    fitText(d, 70, 50, 178, "Last update " + field(p, "TIME") if stale else field(p, "T2"), SUB, fg)
+    fitText(d, 70, 67, 178, "SERVER OR SCRIPT DOWN?" if stale else field(p, "T3"), SMALL, fg)
+    if not dark: d.drawFastHLine(6, 77, d.width - 12, BLACK)
+
+    cw = d.width // 4
+    for i in range(4):
+        c = field(p, f"C{i + 1}")
+        bar = c.find("|")
+        cx = i * cw + cw // 2
+        if i: d.drawFastVLine(i * cw, 82, 26, BLACK)
+        fitText(d, cx, 87, cw - 4, c[:bar] if bar >= 0 else c, SMALL, BLACK, 1)
+        fitText(d, cx, 106, cw - 6, c[bar + 1:], VALUE, BLACK, 1)
+    if stale: hatch(d, 0, 90, d.width, 20, 3, WHITE)
+
+    left = "UP " + field(p, "UP")
+    fitText(d, 3, 118, 60, left, SMALL, BLACK)
+    x = 3 + textW(THUMB, left) + 8
+    fitText(d, x, 118, 40, "BACKUPS", SMALL, BLACK)
+    x += textW(THUMB, "BACKUPS") + 7
+    for s in field(p, "STREAK"):
+        if s == "1": d.fillCircle(x, 115, 3, BLACK)
+        elif s == "0":
+            d.drawLine(x - 3, 112, x + 3, 118, BLACK); d.drawLine(x - 3, 118, x + 3, 112, BLACK)
+        else: d.drawPixel(x, 115, BLACK)
+        x += 9
+    right = "STALE" if stale else field(p, "APPS") + " APPS  " + field(p, "TIME")
+    fitText(d, d.width - 3, 118, d.width - x - 6, right, SMALL, BLACK, 2)
+
+
+SAMPLE = """MOOD=happy
+DARK=0
+T1=All good
+T2=Backups OK, 8h ago
+T3=MAIN 54% 39C   OUT 12C CLOUDY
+C1=CPU|23%
+C2=CPU TEMP|47C
+C3=RAM|38%
+C4=CACHE|53%
+UP=16D 4H
+APPS=14/16
+STREAK=11101111
+ACC=
+TIME=14:05"""
 
 if __name__ == "__main__":
-    # Same format script.sh sends (awk prints floats; toInt keeps the integer part)
-    sample = "CPU=12.4;RAM=37.8;TEMP=45;CACHE=23;DISK01=67;DISK02=41;UPTIME=up 2 weeks, 3 days, 4 hours, 12 minutes"
+    args = sys.argv[1:]
+    stale = "--stale" in args
+    args = [a for a in args if a != "--stale"]
+    p = Path(args[0]).read_text() if args and args[0] != "-" else SAMPLE
     d = Display()
-    drawStats(d, sample)
-    out = sys.argv[1] if len(sys.argv) > 1 else "dashboard_preview.png"
+    drawScreen(d, p, stale)
+    out = args[1] if len(args) > 1 else "dashboard_preview.png"
     d.png(out)
     print("wrote", out)
