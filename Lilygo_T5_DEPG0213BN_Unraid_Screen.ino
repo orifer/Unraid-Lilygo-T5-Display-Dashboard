@@ -250,7 +250,7 @@ void drawScreen(const String& p, bool stale, bool eyesShut) {
     else if (s == '0') {
       display.drawLine(x - 3, 112, x + 3, 118, BLACK);
       display.drawLine(x - 3, 118, x + 3, 112, BLACK);
-    } else display.drawPixel(x, 115, BLACK);
+    } else display.drawCircle(x, 115, 3, BLACK);  // no backup that week
     x += 9;
   }
   String right = stale ? "STALE" : field(p, "APPS") + " APPS  " + field(p, "TIME");
