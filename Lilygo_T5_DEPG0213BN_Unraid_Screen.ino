@@ -28,6 +28,9 @@ WebServer server(80);
 unsigned long lastFullUpdate = 0;
 const unsigned long fullUpdateInterval = 48 * 60 * 60 * 1000;
 
+// Last payload received, redrawn on the scheduled full refresh
+String lastStats = "Waiting for data...";
+
 void setup() {
   Serial.begin(115200);
 
@@ -48,7 +51,7 @@ void setup() {
 
   display.init();
   display.setRotation(3);
-  fullUpdate("Waiting for data...");
+  fullUpdate(lastStats.c_str());
 
   server.on("/stats", HTTP_POST, handleStats);
   server.begin();
@@ -59,7 +62,8 @@ void handleStats() {
   Serial.println("Received stats: ");
   Serial.println(stats);
 
-  partialUpdate(stats.c_str());
+  lastStats = stats;
+  partialUpdate(lastStats.c_str());
   server.send(200, "text/plain", "Stats received");
   display.hibernate();
 }
@@ -102,6 +106,14 @@ void partialUpdate(const char* text) {
 
 void drawStats(const char* text) {
   display.setTextColor(GxEPD_BLACK);
+
+  // Not a stats payload (e.g. the startup message): show it as plain text
+  if (!strstr(text, "CPU=")) {
+    display.setFont(&FreeMonoBold9pt7b);
+    display.setCursor(8, display.height() / 2);
+    display.print(text);
+    return;
+  }
 
   // Parse
   int cpu = parseStat(text, "CPU");
@@ -217,22 +229,19 @@ String parseUptime(const char* text) {
 
 
 void loop() {
-  if (WiFi.status() != WL_CONNECTED) {
+  // Retry every 30 s without blocking, so the scheduled refresh keeps running
+  static unsigned long lastReconnect = 0;
+  if (WiFi.status() != WL_CONNECTED && millis() - lastReconnect > 30000) {
     Serial.println("WiFi disconnected! Attempting reconnect...");
-    WiFi.disconnect();
-    WiFi.begin(ssid, password);
-    while (WiFi.status() != WL_CONNECTED) {
-      delay(1000);
-      Serial.println("Connecting...");
-    }
-    return;
+    WiFi.reconnect();
+    lastReconnect = millis();
   }
 
   server.handleClient();
 
   if (millis() - lastFullUpdate > fullUpdateInterval) {
     Serial.println("Scheduled full refresh due to timer...");
-    fullUpdate("Refreshing...");
+    fullUpdate(lastStats.c_str());
     display.hibernate();
   }
 }

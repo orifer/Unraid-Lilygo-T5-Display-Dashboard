@@ -7,9 +7,10 @@ get_system_stats() {
     CPU_USAGE=$(top -bn1 | grep "Cpu(s)" | sed "s/.*, *\([0-9]*\.[0-9]*\)%* id.*/\1/" | awk '{print 100 - $1}')
     RAM_USAGE=$(free | grep Mem | awk '{print ($3/$2 * 100.0)}')
     TEMP=$(sensors | grep -m 1 'CPU' | awk '{print $3}' | tr -d '+°C')
-    DISK_CACHE=$(df -h | grep 'cache' | awk '{print $5}' | tr -d '%')
-    DISK_01=$(df -h | grep '/mnt/disk1' | awk '{print $5}' | tr -d '%')
-    DISK_02=$(df -h | grep '/mnt/disk2' | awk '{print $5}' | tr -d '%')
+    # Match the exact mount point, so /mnt/disk1 doesn't also match /mnt/disk10
+    DISK_CACHE=$(df -P | awk '$6=="/mnt/cache"{print $5}' | tr -d '%')
+    DISK_01=$(df -P | awk '$6=="/mnt/disk1"{print $5}' | tr -d '%')
+    DISK_02=$(df -P | awk '$6=="/mnt/disk2"{print $5}' | tr -d '%')
 
     UPTIME=$(uptime -p | sed 's/;/,/g')
 
