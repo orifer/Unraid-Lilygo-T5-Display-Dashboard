@@ -1,258 +1,342 @@
+// E-paper status pet for an Unraid server.
+// script.sh decides what to show and POSTs it as plain text, one KEY=value per line:
+//   MOOD  happy|warn|panic|busy|sleep|hurt|popcorn|wave   DARK  1 = black top (alerts)
+//   T1 T2 T3  title, subtitle, small line   C1..C4  label|value   UP APPS STREAK ACC TIME
+// The board only draws, plus what has to work without the server: the no-data screen,
+// full refreshes against ghosting, and the blink.
+// render_dashboard.py mirrors drawScreen() to preview it on a PC: keep them in sync.
+
 #include <WiFi.h>
 #include <WebServer.h>
 #include <ArduinoOTA.h>
 #include <GxEPD2_BW.h>
-
-#include <Fonts/FreeMonoBold9pt7b.h>
+#include <Fonts/FreeSansBold18pt7b.h>
 #include <Fonts/FreeSansBold12pt7b.h>
-#include <Fonts/FreeMono9pt7b.h>
+#include <Fonts/FreeSansBold9pt7b.h>
+#include <Fonts/FreeSans9pt7b.h>
+#include <Fonts/TomThumb.h>
+#include "config.h"  // copy config.example.h to config.h
 
 #define EPD_CS   5
 #define EPD_DC   17
 #define EPD_RST  16
 #define EPD_BUSY 4
 
-GxEPD2_213_BN epd(EPD_CS, EPD_DC, EPD_RST, EPD_BUSY);
-GxEPD2_BW<GxEPD2_213_BN, GxEPD2_213_BN::HEIGHT> display(epd);
-
-// WiFi settings
-const char* ssid = "WiFi Name";
-const char* password = "passwd";
-
-// Password required to upload new firmware over WiFi
-const char* otaPassword = "change-me";
-
-IPAddress local_IP(192, 168, 1, 5);
-IPAddress gateway(192, 168, 1, 1);
-IPAddress subnet(255, 255, 255, 0);
-
+GxEPD2_BW<GxEPD2_213_BN, GxEPD2_213_BN::HEIGHT> display(GxEPD2_213_BN(EPD_CS, EPD_DC, EPD_RST, EPD_BUSY));
 WebServer server(80);
 
-// Full refresh every 48h
-unsigned long lastFullUpdate = 0;
-const unsigned long fullUpdateInterval = 48 * 60 * 60 * 1000;
+const unsigned long NO_DATA_MS = 15UL * 60 * 1000;  // 3 missed updates
+const int FULL_REFRESH_EVERY = 24;                  // partial updates between full refreshes (~2 h)
+const uint16_t BLACK = GxEPD_BLACK, WHITE = GxEPD_WHITE;
 
-// Last payload received, redrawn on the scheduled full refresh
-String lastStats = "Waiting for data...";
+String payload;           // last thing the script sent
+String onScreen;          // what is drawn now ("STALE\n" + payload when showing no data)
+bool newData = false;
+unsigned long lastPost = 0;
+int partials = 0;
+bool darkOnScreen = false;
+
+// ---------- payload ----------
+String field(const String& p, const char* key) {
+  String k = String(key) + "=";
+  int i = p.startsWith(k) ? 0 : p.indexOf("\n" + k);
+  if (i < 0) return "";
+  if (p[i] == '\n') i++;
+  i += k.length();
+  int e = p.indexOf('\n', i);
+  String v = p.substring(i, e < 0 ? p.length() : e);
+  v.trim();
+  return v;
+}
+
+// ---------- text that always fits ----------
+int textW(const GFXfont* f, const String& s) {
+  int w = 0;
+  for (char c : s)
+    if (c >= f->first && c <= f->last) w += pgm_read_byte(&f->glyph[c - f->first].xAdvance);
+  return w;
+}
+
+// Draw s in the first font that fits maxW; if none fits, truncate in the last one. align: 0 left, 1 centre, 2 right
+void fitText(int x, int y, int maxW, String s, const GFXfont* const* fonts, int n, uint16_t color, int align = 0) {
+  const GFXfont* f = fonts[n - 1];
+  for (int i = 0; i < n; i++)
+    if (textW(fonts[i], s) <= maxW) { f = fonts[i]; break; }
+  if (textW(f, s) > maxW) {
+    while (s.length() && textW(f, s + "..") > maxW) s.remove(s.length() - 1);
+    s += "..";
+  }
+  int w = textW(f, s);
+  display.setFont(f);
+  display.setTextColor(color);
+  display.setCursor(x - (align == 2 ? w : align == 1 ? w / 2 : 0), y);
+  display.print(s);
+}
+
+const GFXfont* const TITLE[] = {&FreeSansBold18pt7b, &FreeSansBold12pt7b, &FreeSansBold9pt7b};
+const GFXfont* const SUB[]   = {&FreeSans9pt7b, &TomThumb};
+const GFXfont* const SMALL[] = {&TomThumb};
+const GFXfont* const VALUE[] = {&FreeSansBold12pt7b, &FreeSansBold9pt7b};
+
+// ---------- small drawing helpers ----------
+void thick(int x0, int y0, int x1, int y1, int w, uint16_t c) {
+  for (int o = -(w / 2); o < w - w / 2; o++) {
+    if (abs(x1 - x0) > abs(y1 - y0)) display.drawLine(x0, y0 + o, x1, y1 + o, c);
+    else display.drawLine(x0 + o, y0, x1 + o, y1, c);
+  }
+}
+
+void hatch(int x, int y, int w, int h, int step, uint16_t c) {
+  for (int yy = y; yy < y + h; yy++)
+    for (int xx = x; xx < x + w; xx++)
+      if ((xx + yy) % step == 0) display.drawPixel(xx, yy, c);
+}
+
+// ---------- the pet ----------
+void drawPet(const String& mood, const String& acc, bool eyesShut, bool dark) {
+  uint16_t fg = dark ? WHITE : BLACK, bg = dark ? BLACK : WHITE;
+
+  if (acc.indexOf("umbrella") >= 0) {  // drawn first: the case covers the handle
+    display.fillCircle(35, 16, 15, fg);
+    display.fillRect(19, 17, 33, 16, bg);
+    for (int sx = 25; sx <= 45; sx += 10) display.fillCircle(sx, 16, 4, bg);
+    display.drawFastVLine(35, 0, 2, fg);
+    for (int i = 0; i < 3; i++) display.drawLine(5, 22 + i * 14, 3, 27 + i * 14, fg);  // rain
+  }
+
+  display.fillRoundRect(12, 18, 46, 48, 6, fg);  // case
+  display.fillRoundRect(17, 23, 36, 24, 5, bg);  // face
+  display.fillRect(18, 52, 34, 2, bg);           // drive bays
+  display.fillRect(18, 57, 34, 2, bg);
+  display.fillCircle(50, 61, 1, bg);             // power LED
+  display.fillRect(19, 66, 8, 5, fg);            // feet
+  display.fillRect(43, 66, 8, 5, fg);
+
+  if (acc.indexOf("frost") >= 0) {
+    display.fillRoundRect(9, 12, 52, 11, 5, fg);  // snow cap
+    display.fillRoundRect(10, 13, 50, 9, 4, bg);
+    display.fillCircle(22, 22, 2, bg);
+    display.fillCircle(41, 23, 2, bg);
+    const int flakes[][2] = {{4, 8}, {4, 34}, {5, 58}};
+    for (auto& p : flakes) {
+      display.drawFastHLine(p[0] - 2, p[1], 5, fg);
+      display.drawFastVLine(p[0], p[1] - 2, 5, fg);
+    }
+  }
+
+  // eyes
+  for (int ex : {27, 43}) {
+    if (mood == "gone") break;
+    if (eyesShut) display.fillRect(ex - 3, 32, 7, 2, fg);
+    else if (mood == "sleep") display.drawCircleHelper(ex, 30, 4, 4 | 8, fg);
+    else if (mood == "panic") {
+      thick(ex - 3, 29, ex + 3, 35, 2, fg);
+      thick(ex - 3, 35, ex + 3, 29, 2, fg);
+    } else if (mood == "busy") display.fillRect(ex - 4, 31, 8, 3, fg);
+    else if (mood == "hurt") {
+      display.drawCircle(ex, 32, 4, fg);
+      display.drawCircle(ex, 32, 1, fg);
+    } else if (mood == "popcorn") {  // looking up at the film
+      display.fillCircle(ex, 30, 3, fg);
+      display.drawPixel(ex, 28, bg);
+    } else {
+      display.fillCircle(ex, 32, 3, fg);
+      display.drawPixel(ex + 1, 31, bg);
+    }
+  }
+  if (acc.indexOf("shades") >= 0 && mood != "gone") {
+    display.fillRoundRect(21, 28, 12, 8, 3, fg);
+    display.fillRoundRect(37, 28, 12, 8, 3, fg);
+    display.fillRect(33, 30, 4, 2, fg);
+    display.drawPixel(24, 30, bg);
+    display.drawPixel(40, 30, bg);
+  }
+
+  // mouth and extras
+  if (mood == "happy" || mood == "wave") {
+    display.drawCircleHelper(35, 36, 6, 4 | 8, fg);
+    display.drawCircleHelper(35, 36, 5, 4 | 8, fg);
+  } else if (mood == "warn" || mood == "busy") display.fillRect(31, 41, 8, 2, fg);
+  else if (mood == "panic") display.drawCircle(35, 41, 3, fg);
+  else if (mood == "sleep") display.drawCircleHelper(35, 39, 2, 4 | 8, fg);
+  else if (mood == "hurt") {
+    for (int x = 29; x < 41; x += 4) {
+      display.drawLine(x, 42, x + 2, 40, fg);
+      display.drawLine(x + 2, 40, x + 4, 42, fg);
+    }
+  } else if (mood == "popcorn") display.drawCircleHelper(35, 37, 4, 4 | 8, fg);
+
+  if (mood == "warn" || mood == "panic") {  // sweat drop
+    display.fillCircle(61, 26, 2, fg);
+    display.fillTriangle(59, 25, 63, 25, 61, 20, fg);
+  }
+  if (mood == "sleep") {
+    display.setFont(&FreeSansBold9pt7b);
+    display.setTextColor(fg);
+    display.setCursor(61, 14);
+    display.print("z");
+  }
+  if (mood == "wave") {
+    thick(12, 40, 4, 26, 3, fg);
+    thick(58, 40, 66, 26, 3, fg);
+  }
+  if (mood == "hurt") {  // bandage across the top corner
+    thick(46, 14, 58, 26, 7, fg);
+    thick(58, 14, 46, 26, 7, fg);
+    thick(46, 14, 58, 26, 3, bg);
+    thick(58, 14, 46, 26, 3, bg);
+  }
+  if (mood == "popcorn") {  // bucket over the drive bays, kernels on top
+    const int kernels[][2] = {{24, 48}, {30, 45}, {36, 47}, {42, 44}, {47, 48}, {33, 42}, {40, 41}};
+    for (auto& k : kernels) {
+      display.fillCircle(k[0], k[1], 4, bg);
+      display.drawCircle(k[0], k[1], 4, fg);
+    }
+    display.fillTriangle(20, 50, 50, 50, 45, 74, bg);
+    display.fillTriangle(20, 50, 25, 74, 45, 74, bg);
+    display.drawLine(20, 50, 25, 74, fg);
+    display.drawLine(50, 50, 45, 74, fg);
+    display.drawFastHLine(20, 50, 31, fg);
+    display.drawFastHLine(25, 74, 21, fg);
+    thick(28, 51, 30, 73, 3, fg);
+    thick(35, 51, 35, 73, 3, fg);
+    thick(42, 51, 40, 73, 3, fg);
+  }
+  if (mood == "gone") {
+    hatch(12, 18, 46, 53, 3, bg);
+    display.setFont(&FreeSansBold12pt7b);
+    display.setTextColor(fg);
+    display.setCursor(28, 43);
+    display.print("?");
+  }
+}
+
+// ---------- the whole screen ----------
+void drawScreen(const String& p, bool stale, bool eyesShut) {
+  String mood = stale ? "gone" : field(p, "MOOD");
+  bool dark = stale || field(p, "DARK") == "1";
+  uint16_t fg = dark ? WHITE : BLACK;
+  display.setTextWrap(false);
+  display.fillScreen(WHITE);
+  if (dark) display.fillRect(0, 0, display.width(), 76, BLACK);
+
+  drawPet(mood, field(p, "ACC"), eyesShut, dark);
+  fitText(70, 30, 178, stale ? "No data" : field(p, "T1"), TITLE, 3, fg);
+  fitText(70, 50, 178, stale ? "Last update " + field(p, "TIME") : field(p, "T2"), SUB, 2, fg);
+  fitText(70, 67, 178, stale ? "SERVER OR SCRIPT DOWN?" : field(p, "T3"), SMALL, 1, fg);
+  if (!dark) display.drawFastHLine(6, 77, display.width() - 12, BLACK);
+
+  // four numbers
+  int cw = display.width() / 4;
+  for (int i = 0; i < 4; i++) {
+    String c = field(p, ("C" + String(i + 1)).c_str());
+    int bar = c.indexOf('|');
+    int cx = i * cw + cw / 2;
+    if (i) display.drawFastVLine(i * cw, 82, 26, BLACK);
+    fitText(cx, 87, cw - 4, c.substring(0, bar), SMALL, 1, BLACK, 1);
+    fitText(cx, 106, cw - 6, c.substring(bar + 1), VALUE, 2, BLACK, 1);
+  }
+  if (stale) hatch(0, 90, display.width(), 20, 3, WHITE);
+
+  // footer: uptime, backup streak, apps + time
+  String left = "UP " + field(p, "UP");
+  fitText(3, 118, 60, left, SMALL, 1, BLACK);
+  int x = 3 + textW(&TomThumb, left) + 8;
+  fitText(x, 118, 40, "BACKUPS", SMALL, 1, BLACK);
+  x += textW(&TomThumb, "BACKUPS") + 7;
+  String streak = field(p, "STREAK");
+  for (char s : streak) {
+    if (s == '1') display.fillCircle(x, 115, 3, BLACK);
+    else if (s == '0') {
+      display.drawLine(x - 3, 112, x + 3, 118, BLACK);
+      display.drawLine(x - 3, 118, x + 3, 112, BLACK);
+    } else display.drawPixel(x, 115, BLACK);
+    x += 9;
+  }
+  String right = stale ? "STALE" : field(p, "APPS") + " APPS  " + field(p, "TIME");
+  fitText(display.width() - 3, 118, display.width() - x - 6, right, SMALL, 1, BLACK, 2);
+}
+
+void render(const String& p, bool stale, bool eyesShut, bool full) {
+  if (full) display.setFullWindow();
+  else display.setPartialWindow(0, 0, display.width(), display.height());
+  display.firstPage();
+  do {
+    drawScreen(p, stale, eyesShut);
+  } while (display.nextPage());
+}
+
+void show(const String& p, bool stale) {
+  String key = stale ? "STALE\n" + p : p;
+  if (key == onScreen) return;
+  String mood = stale ? "gone" : field(p, "MOOD");
+  // At night the sleeping screen stays put: no refresh until something else needs showing
+  if (mood == "sleep" && !onScreen.startsWith("STALE") && field(onScreen, "MOOD") == "sleep") return;
+  bool dark = stale || field(p, "DARK") == "1";
+  bool full = dark != darkOnScreen || ++partials >= FULL_REFRESH_EVERY;
+  if (full) {
+    partials = 0;
+    render(p, stale, false, true);
+  } else {
+    if (!stale && mood != "sleep") render(p, stale, true, false);  // blink: eyes shut for one frame
+    render(p, stale, false, false);
+  }
+  display.hibernate();
+  onScreen = key;
+  darkOnScreen = dark;
+}
+
+// ---------- network ----------
+void handleStats() {
+  server.send(200, "text/plain", "OK");  // reply first: drawing takes a few seconds
+  payload = server.arg("plain");
+  lastPost = millis();
+  newData = true;
+}
 
 void setup() {
   Serial.begin(115200);
-
-  if (!WiFi.config(local_IP, gateway, subnet)) {
-    Serial.println("STA Failed to configure");
-  }
-  
+  IPAddress ip(LOCAL_IP), gateway(GATEWAY), subnet(SUBNET);
+  if (!WiFi.config(ip, gateway, subnet)) Serial.println("STA Failed to configure");
   WiFi.setAutoReconnect(true);
   WiFi.persistent(true);
-  WiFi.begin(ssid, password);
-
+  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
   while (WiFi.status() != WL_CONNECTED) {
     delay(1000);
     Serial.println("Connecting...");
   }
-  Serial.println("WiFi connected, IP: ");
   Serial.println(WiFi.localIP());
 
   // Start OTA before anything else, so a later bug in the display code can't lock out uploads
   ArduinoOTA.setHostname("unraid-epaper");
-  ArduinoOTA.setPassword(otaPassword);
+  ArduinoOTA.setPassword(OTA_PASSWORD);
   ArduinoOTA.begin();
 
   display.init();
   display.setRotation(3);
-  fullUpdate(lastStats.c_str());
+  render("MOOD=sleep\nT1=Hello!\nT2=Waiting for data\nT3=EVERY 5 MINUTES", false, false, true);
+  display.hibernate();
 
   server.on("/stats", HTTP_POST, handleStats);
   server.begin();
 }
 
-void handleStats() {
-  String stats = server.arg("plain");
-  Serial.println("Received stats: ");
-  Serial.println(stats);
-
-  lastStats = stats;
-  partialUpdate(lastStats.c_str());
-  server.send(200, "text/plain", "Stats received");
-  display.hibernate();
-}
-
-void fullUpdate(const char* text) {
-  Serial.println("Performing full update...");
-
-  display.setFullWindow();
-
-  // White screen wipe to remove ghosting
-  display.firstPage();
-  do {
-    display.fillScreen(GxEPD_WHITE);
-  } while (display.nextPage());
-
-  delay(100);  // Let display settle a bit
-
-  // Draw actual content
-  display.firstPage();
-  do {
-    drawStats(text);
-  } while (display.nextPage());
-
-  lastFullUpdate = millis();
-}
-
-
-void partialUpdate(const char* text) {
-  if (millis() - lastFullUpdate > fullUpdateInterval) {
-    fullUpdate(text);
-    return;
-  }
-
-  display.setPartialWindow(0, 0, display.width(), display.height());
-  display.firstPage();
-  do {
-    drawStats(text);
-  } while (display.nextPage());
-}
-
-void drawStats(const char* text) {
-  display.setTextColor(GxEPD_BLACK);
-
-  // Not a stats payload (e.g. the startup message): show it as plain text
-  if (!strstr(text, "CPU=")) {
-    display.setFont(&FreeMonoBold9pt7b);
-    display.setCursor(8, display.height() / 2);
-    display.print(text);
-    return;
-  }
-
-  // Parse
-  int cpu = parseStat(text, "CPU");
-  int ram = parseStat(text, "RAM");
-  int temp = parseStat(text, "TEMP");
-  int diskCache = parseStat(text, "CACHE");
-  int disk01 = parseStat(text, "DISK01");
-  int disk02 = parseStat(text, "DISK02");
-  String uptime = parseUptime(text);
-
-  int leftX = 8;
-  int rightX = display.width() / 2 + 5;
-  int barWidth = 110;
-
-  // Left Column (System)
-  // Vertical line
-  display.drawLine(55, 10, 55, 62, GxEPD_BLACK); // de (50,20) a (50,80)
-
-  // Horitzontal line
-  display.drawLine(8, 62, 115, 62, GxEPD_BLACK); // de (50,20) a (50,80)
-
-  // CPU text
-  display.setFont(&FreeMonoBold9pt7b);
-  display.setCursor(leftX, 20);
-  display.print("CPU");
-
-  // Temp text
-  display.setCursor(leftX + 60, 20);
-  display.print("TEMP");
-
-  // CPU value
-  display.setCursor(leftX + 5, 50);
-  display.setFont(&FreeSansBold12pt7b);
-  display.print(cpu);
-  display.setCursor(leftX + 33, 50);
-  display.setFont(NULL);
-  display.print("%");
-
-  // Temp value
-  display.setCursor(75, 44);
-  display.setFont(&FreeSansBold12pt7b);
-  display.print(temp);
-  display.setCursor(103, 50);
-  display.setFont(NULL);
-  display.print("C");
-
-  // RAM Text
-  display.setCursor(leftX, 75);
-  display.setFont(&FreeMonoBold9pt7b);
-  display.print("RAM");
-  display.setFont(NULL);
-
-  // RAM Bar
-  int filled = (ram / 100.0) * barWidth;
-  display.drawRect(leftX, 85, barWidth, 16, GxEPD_BLACK);
-  display.fillRect(leftX, 85, filled, 16, GxEPD_BLACK);
-
-  // RAM Capacity
-  display.setFont(NULL);
-  display.setCursor(88, 76);
-  display.print("64 GB");
-
-  // Right Column (Disks)
-  drawLabelAndBar(rightX, 15, "CACHE", diskCache, barWidth, "1 TB");
-  drawLabelAndBar(rightX, 50, "DISK01", disk01, barWidth, "8 TB");
-  drawLabelAndBar(rightX, 85, "DISK02", disk02, barWidth, "18 TB");
-
-  // Uptime
-  display.setCursor(leftX, display.height() - 10);
-  display.print(uptime);
-}
-
-void drawLabelAndBar(int x, int y, const char* label, float percent, int barWidth, const char* capacity) {
-  // Label text
-  display.setCursor(x, y);
-  display.setFont(&FreeMono9pt7b);
-  display.print(label);
-  display.setFont(NULL);
-
-  // Bar
-  int filled = (percent / 100.0) * barWidth;
-  display.drawRect(x, y + 8, barWidth, 8, GxEPD_BLACK);
-  display.fillRect(x, y + 8, filled, 8, GxEPD_BLACK);
-
-  // Capacity
-  display.setFont(NULL);
-  display.setCursor(x + barWidth - 28, y);
-  display.print(capacity);
-}
-
-float parseStat(const char* text, const char* key) {
-  String input(text);
-  int idx = input.indexOf(key);
-  if (idx == -1) return 0;
-
-  int start = idx + strlen(key) + 1; // skip over key and '='
-  int end = input.indexOf(';', start);
-  if (end == -1) end = input.length();
-
-  String value = input.substring(start, end);
-  return value.toInt();
-}
-
-String parseUptime(const char* text) {
-  String input(text);
-  int idx = input.indexOf("UPTIME=");
-  if (idx == -1) return "";
-  int start = idx + 7; // after "UPTIME="
-  int end = input.indexOf(';', start);
-  if (end == -1) end = input.length();
-  return input.substring(start, end);
-}
-
-
 void loop() {
   ArduinoOTA.handle();
 
-  // Retry every 30 s without blocking, so the scheduled refresh keeps running
+  // Retry every 30 s without blocking, so the no-data screen and OTA keep working
   static unsigned long lastReconnect = 0;
   if (WiFi.status() != WL_CONNECTED && millis() - lastReconnect > 30000) {
-    Serial.println("WiFi disconnected! Attempting reconnect...");
     WiFi.reconnect();
     lastReconnect = millis();
   }
 
   server.handleClient();
 
-  if (millis() - lastFullUpdate > fullUpdateInterval) {
-    Serial.println("Scheduled full refresh due to timer...");
-    fullUpdate(lastStats.c_str());
-    display.hibernate();
+  if (newData) {
+    newData = false;
+    show(payload, false);
+  } else if (payload.length() && millis() - lastPost > NO_DATA_MS) {
+    show(payload, true);
   }
 }

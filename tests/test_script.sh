@@ -1,0 +1,46 @@
+#!/bin/bash
+# Runs script.sh against the fixtures and checks the payload. Usage: bash tests/test_script.sh
+cd "$(dirname "$0")/.." || exit 1
+F=tests/fixtures
+fail=0
+check() { grep -qxF "$2" <<< "$1" || { echo "FAIL [$3]: expected '$2' in:"; echo "$1"; fail=1; }; }
+run() { env CONFIG=/nonexistent EMHTTP=$F/emhttp NOTIFY_DIR=$F/notifications STATE_DIR="$STATE" "$@" bash script.sh dry-run; }
+
+STATE=$(mktemp -d)
+NOW=1796040000   # Mon 30 Nov 2026, afternoon
+p=$(run NOW=$NOW)
+check "$p" "MOOD=panic" "failed appdata backup is an alert"
+check "$p" "DARK=1" "alert turns the top black"
+check "$p" "T1=Backup failed" "alert title"
+check "$p" "C4=CACHE|53%" "cache chip"
+check "$p" "STREAK=-------0" "this week has a failure"
+
+# Only the successful rsync notification -> all good
+OK=$(mktemp -d); mkdir -p "$OK/unread"; cp $F/notifications/unread/Backup_*.notify "$OK/unread/"
+p=$(run NOW=$NOW BACKUP_EVENTS="Backup" NOTIFY_DIR="$OK")
+check "$p" "MOOD=happy" "no alerts -> happy"
+check "$p" "T3=MAIN 54% 39C" "main disk on the small line"
+check "$p" "STREAK=-------1" "rsync OK this week"
+
+# Backup disk spinning -> backing up
+mkdir -p "$STATE/emhttp"; sed '/\["disk1"\]/,/^\[/ s/spundown="1"/spundown="0"/' $F/emhttp/disks.ini > "$STATE/emhttp/disks.ini"
+p=$(env CONFIG=/nonexistent EMHTTP="$STATE/emhttp" NOTIFY_DIR="$OK" STATE_DIR="$STATE" NOW=$NOW BACKUP_EVENTS="Backup" bash script.sh dry-run)
+check "$p" "MOOD=busy" "backup disk spinning -> busy"
+
+# 9 days later with no new backups -> overdue alert
+p=$(run NOW=$(( NOW + 9 * 86400 )) BACKUP_EVENTS="Backup" NOTIFY_DIR="$OK")
+check "$p" "T1=Backup overdue" "no backup for 9 days"
+
+# 03:00 -> sleeping
+p=$(run NOW=$(date -d "2026-12-01 03:00" +%s) BACKUP_EVENTS="Backup" NOTIFY_DIR="$OK")
+check "$p" "MOOD=sleep" "night mode between 1 and 7"
+
+# Rebooted 2h ago without a goodbye -> hurt
+echo "$(( NOW - 7300 )) $(( NOW - 7200 ))" > "$STATE/crashed"
+p=$(run NOW=$NOW BACKUP_EVENTS="Backup" NOTIFY_DIR="$OK")
+check "$p" "MOOD=hurt" "unclean reboot shows the bandage"
+rm -f "$STATE/crashed"
+
+rm -rf "$STATE" "$OK"
+[ $fail = 0 ] && echo "all script tests passed"
+exit $fail

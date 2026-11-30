@@ -1,0 +1,23 @@
+# Settings for script.sh. Copy to /boot/config/plugins/epaper-dashboard/epaper.cfg and edit.
+# Everything is optional; the values shown are the defaults.
+
+ESP32_IP=192.168.1.5
+MAIN_DISK=disk2            # section name in /var/local/emhttp/disks.ini
+BACKUP_DISK=disk1          # only spins for backups: spinning = "Backing up"
+CACHE_DISK=cache
+INTERVAL=300               # seconds between updates
+NIGHT_START=1              # sleeping screen from 1:00...
+NIGHT_END=7                # ...until 7:00 (alerts and backups still show)
+BACKUP_EVENTS="Backup|Appdata Backup"   # notification "event" names of your backup jobs
+BACKUP_MAX_DAYS=8          # alert when the last successful backup is older than this
+HDD_HOT=50 SSD_HOT=70 CPU_HOT=80 FULL_PCT=90
+CPU_SENSOR=CPU             # first line of `sensors` that contains this is the CPU temperature
+STATE_DIR=/mnt/cache/appdata/epaper-dashboard
+
+# Movie night: Plex address and token (Plex Web > any item > Get Info > View XML: X-Plex-Token in the URL)
+PLEX_URL=
+PLEX_TOKEN=
+
+# Weather from open-meteo.com (no account). Rounded coordinates are enough, e.g. 41.4 2.2
+LATITUDE=
+LONGITUDE=
