@@ -15,6 +15,15 @@ check "$p" "T1=Backup failed" "alert title"
 check "$p" "C4=CACHE|53%" "cache chip"
 check "$p" "STREAK=-------0" "this week has a failure"
 
+# Same failure after reading the notification (moved to archive) -> white warning
+READ=$(mktemp -d); mkdir -p "$READ/unread" "$READ/archive"
+cp $F/notifications/unread/Backup_*.notify "$READ/unread/"; cp $F/notifications/unread/Appdata_*.notify "$READ/archive/"
+p=$(run NOW=$NOW NOTIFY_DIR="$READ")
+check "$p" "MOOD=warn" "read failure is a warning"
+check "$p" "DARK=0" "warning keeps the top white"
+check "$p" "T3=CLEARS AFTER THE NEXT GOOD BACKUP" "warning explains when it clears"
+rm -rf "$READ"
+
 # Only the successful rsync notification -> all good
 OK=$(mktemp -d); mkdir -p "$OK/unread"; cp $F/notifications/unread/Backup_*.notify "$OK/unread/"
 p=$(run NOW=$NOW BACKUP_EVENTS="Backup" NOTIFY_DIR="$OK")

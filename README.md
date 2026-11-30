@@ -51,11 +51,17 @@ TIME=14:05
 
 **Unraid** (User Scripts plugin):
 
-1. Copy `epaper.cfg.example` to `/boot/config/plugins/epaper-dashboard/epaper.cfg` and edit it
-   (disks, backup notification names, optional Plex token and coordinates for the weather).
-2. Check what it would send: `bash script.sh dry-run`
-3. Add `script.sh` as a user script set to run **At Startup of Array**, and a second one running
-   `script.sh goodbye` **At Stopping of Array** (that's how it tells a clean shutdown from a crash).
+1. Put `script.sh` in `/boot/config/plugins/epaper-dashboard/` and copy `epaper.cfg.example` next to it as
+   `epaper.cfg` (disks, backup notification names, optional Plex token and coordinates for the weather).
+2. Check what it would send: `bash /boot/config/plugins/epaper-dashboard/script.sh dry-run`
+3. Add two user scripts that just call it (the flash drive can't run files directly, hence `bash`):
+   - **epaper-dashboard**, schedule **At Startup of Array**:
+     `bash /boot/config/plugins/epaper-dashboard/script.sh`
+   - **epaper-goodbye**, schedule **At Stopping of Array**:
+     `bash /boot/config/plugins/epaper-dashboard/script.sh goodbye`
+
+   The goodbye is how it tells a clean shutdown from a crash. To restart the first one after editing
+   the config, use "Abort Script" and "Run in Background" in User Scripts.
 
 ## Preview on a PC
 

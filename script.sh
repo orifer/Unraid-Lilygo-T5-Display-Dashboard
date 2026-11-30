@@ -119,7 +119,10 @@ build() {  # prints the payload; $1 = mode (loop|goodbye)
         last=$(grep "|$ev|" "$STATE_DIR/backups.log" | sort -n | tail -1)
         last_ok=$(grep "|$ev|1$" "$STATE_DIR/backups.log" | sort -n | tail -1 | cut -d'|' -f1)
         if [ -n "$last" ] && [ "${last##*|}" = "0" ]; then
-            alerts+=("Backup failed|${ev% Backup} - $(dow_hm "${last%%|*}")|CHECK THE BACKUP LOG")
+            local failed="Backup failed|${ev% Backup} - $(dow_hm "${last%%|*}")"
+            # Black alert while the notification is unread; once read, a warning until the next good backup
+            if notifications | grep -q "^${last%%|*}|$ev|.*|1$"; then alerts+=("$failed|CHECK THE BACKUP LOG")
+            else warns+=("$failed|CLEARS AFTER THE NEXT GOOD BACKUP"); fi
         elif [ -n "$last_ok" ] && [ $(( t - last_ok )) -gt $(( BACKUP_MAX_DAYS * 86400 )) ]; then
             alerts+=("Backup overdue|$ev: last OK $(ago "$last_ok")|NO BACKUP IN $BACKUP_MAX_DAYS DAYS")
         fi
