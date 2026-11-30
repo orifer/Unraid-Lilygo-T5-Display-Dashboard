@@ -341,7 +341,7 @@ def drawScreen(d, p, stale=False, eyesShut=False):
         if s == "1": d.fillCircle(x, 115, 3, BLACK)
         elif s == "0":
             d.drawLine(x - 3, 112, x + 3, 118, BLACK); d.drawLine(x - 3, 118, x + 3, 112, BLACK)
-        else: d.drawPixel(x, 115, BLACK)
+        else: d.drawCircle(x, 115, 3, BLACK)
         x += 9
     right = "STALE" if stale else field(p, "APPS") + " APPS  " + field(p, "TIME")
     fitText(d, d.width - 3, 118, d.width - x - 6, right, SMALL, BLACK, 2)
