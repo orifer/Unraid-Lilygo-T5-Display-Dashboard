@@ -1,5 +1,6 @@
 #include <WiFi.h>
 #include <WebServer.h>
+#include <ArduinoOTA.h>
 #include <GxEPD2_BW.h>
 
 #include <Fonts/FreeMonoBold9pt7b.h>
@@ -17,6 +18,9 @@ GxEPD2_BW<GxEPD2_213_BN, GxEPD2_213_BN::HEIGHT> display(epd);
 // WiFi settings
 const char* ssid = "WiFi Name";
 const char* password = "passwd";
+
+// Password required to upload new firmware over WiFi
+const char* otaPassword = "change-me";
 
 IPAddress local_IP(192, 168, 1, 5);
 IPAddress gateway(192, 168, 1, 1);
@@ -48,6 +52,11 @@ void setup() {
   }
   Serial.println("WiFi connected, IP: ");
   Serial.println(WiFi.localIP());
+
+  // Start OTA before anything else, so a later bug in the display code can't lock out uploads
+  ArduinoOTA.setHostname("unraid-epaper");
+  ArduinoOTA.setPassword(otaPassword);
+  ArduinoOTA.begin();
 
   display.init();
   display.setRotation(3);
@@ -229,6 +238,8 @@ String parseUptime(const char* text) {
 
 
 void loop() {
+  ArduinoOTA.handle();
+
   // Retry every 30 s without blocking, so the scheduled refresh keeps running
   static unsigned long lastReconnect = 0;
   if (WiFi.status() != WL_CONNECTED && millis() - lastReconnect > 30000) {
