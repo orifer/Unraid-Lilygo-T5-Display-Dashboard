@@ -66,8 +66,8 @@ TIME=14:05
    - **epaper-goodbye**, schedule **At Stopping of Array**:
      `bash /boot/config/plugins/epaper-dashboard/script.sh goodbye`
 
-   The goodbye is how it tells a clean shutdown from a crash. To restart the first one after editing
-   the config, use "Abort Script" and "Run in Background" in User Scripts.
+   The goodbye is how it tells a clean shutdown from a crash. After updating the script or the config,
+   just click "Run in Background" again: a new copy stops the previous one by itself.
 
 ## Preview on a PC
 
