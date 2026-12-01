@@ -16,7 +16,7 @@ assert d.cx <= 100, d.cx                         # truncated text ends inside ma
 assert textW(THUMB, "") == 0
 
 for mood in ("happy", "warn", "panic", "busy", "sleep", "hurt", "popcorn", "wave", "unknown"):
-    for acc in ("", "umbrella,frost,shades"):
+    for acc in ("", "umbrella,frost,shades", "glasses,medal"):
         drawScreen(Display(), SAMPLE.replace("MOOD=happy", "MOOD=" + mood).replace("ACC=", "ACC=" + acc))
 drawScreen(Display(), SAMPLE, stale=True)
 drawScreen(Display(), "")                        # empty payload must not crash

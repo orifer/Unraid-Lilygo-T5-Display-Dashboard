@@ -19,6 +19,11 @@ server-shaped pet. Its face and the top half of the screen change with what's ha
 The pet blinks when an update arrives, wears an umbrella when it rains outside, sunglasses on warm sunny
 days and a snow cap when it's freezing.
 
+It also remembers. After a year together it wears glasses; after an Unraid upgrade, a top hat with the
+new version for a week. Milestones (30/100/365 days up, 10/52/100 good backups, 30/100 days without an
+alert) earn a medal for a day, and on Sunday evenings the small line becomes a diary of the week:
+backups, scares and how much the cache grew.
+
 ## How it works
 
 `script.sh` runs on Unraid every 5 minutes, decides what to show and POSTs it to the board as plain text,
@@ -37,7 +42,8 @@ C4=CACHE|53%
 UP=16D 4H
 APPS=14/16
 STREAK=11101111       last 8 weeks of backups, oldest first: 1 ok, 0 failed, - none
-ACC=umbrella          umbrella, frost, shades
+ACC=umbrella          umbrella, frost, shades, glasses, medal
+HAT=7.4               top hat with this text (after an Unraid upgrade)
 TIME=14:05
 ```
 

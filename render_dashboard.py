@@ -238,7 +238,7 @@ def hatch(d, x, y, w, h, step, c):
                 d.drawPixel(xx, yy, c)
 
 
-def drawPet(d, mood, acc, eyesShut, dark):
+def drawPet(d, mood, acc, hat, eyesShut, dark):
     fg, bg = (WHITE, BLACK) if dark else (BLACK, WHITE)
     if "umbrella" in acc:
         d.fillCircle(35, 16, 15, fg)
@@ -260,6 +260,9 @@ def drawPet(d, mood, acc, eyesShut, dark):
         d.fillCircle(22, 22, 2, bg); d.fillCircle(41, 23, 2, bg)
         for px, py in ((4, 8), (4, 34), (5, 58)):
             d.drawFastHLine(px - 2, py, 5, fg); d.drawFastVLine(px, py - 2, 5, fg)
+    if hat and "umbrella" not in acc:
+        d.fillRect(24, 0, 22, 14, fg); d.fillRect(14, 14, 42, 3, fg)
+        fitText(d, 35, 9, 20, hat, SMALL, bg, 1)
 
     for ex in (27, 43):
         if mood == "gone": break
@@ -274,6 +277,8 @@ def drawPet(d, mood, acc, eyesShut, dark):
             d.fillCircle(ex, 30, 3, fg); d.drawPixel(ex, 28, bg)
         else:
             d.fillCircle(ex, 32, 3, fg); d.drawPixel(ex + 1, 31, bg)
+    if "glasses" in acc and "shades" not in acc and mood != "gone":
+        d.drawCircle(27, 32, 5, fg); d.drawCircle(43, 32, 5, fg); d.drawFastHLine(32, 31, 6, fg)
     if "shades" in acc and mood != "gone":
         d.fillRoundRect(21, 28, 12, 8, 3, fg); d.fillRoundRect(37, 28, 12, 8, 3, fg)
         d.fillRect(33, 30, 4, 2, fg); d.drawPixel(24, 30, bg); d.drawPixel(40, 30, bg)
@@ -297,6 +302,9 @@ def drawPet(d, mood, acc, eyesShut, dark):
     if mood == "hurt":
         thick(d, 46, 14, 58, 26, 7, fg); thick(d, 58, 14, 46, 26, 7, fg)
         thick(d, 46, 14, 58, 26, 3, bg); thick(d, 58, 14, 46, 26, 3, bg)
+    if "medal" in acc:
+        d.fillTriangle(29, 47, 34, 47, 35, 54, bg); d.fillTriangle(41, 47, 36, 47, 35, 54, bg)
+        d.fillCircle(35, 58, 5, bg); d.drawCircle(35, 58, 3, fg)
     if mood == "popcorn":
         for kx, ky in ((24, 48), (30, 45), (36, 47), (42, 44), (47, 48), (33, 42), (40, 41)):
             d.fillCircle(kx, ky, 4, bg); d.drawCircle(kx, ky, 4, fg)
@@ -316,7 +324,7 @@ def drawScreen(d, p, stale=False, eyesShut=False):
     d.fillScreen(WHITE)
     if dark: d.fillRect(0, 0, d.width, 76, BLACK)
 
-    drawPet(d, mood, field(p, "ACC"), eyesShut, dark)
+    drawPet(d, mood, field(p, "ACC"), "" if stale else field(p, "HAT"), eyesShut, dark)
     fitText(d, 70, 30, 178, "No data" if stale else field(p, "T1"), TITLE, fg)
     fitText(d, 70, 50, 178, "Last update " + field(p, "TIME") if stale else field(p, "T2"), SUB, fg)
     fitText(d, 70, 67, 178, "SERVER OR SCRIPT DOWN?" if stale else field(p, "T3"), SMALL, fg)

@@ -52,6 +52,33 @@ check "$p" "MOOD=popcorn" "movie night outranks a read backup warning"
 check "$p" "T3=1 TRANSCODING   ALSO: APPDATA BACKUP FAILED" "read warning stays on the small line"
 rm -rf "$READ"
 
+# A year together with no alerts -> glasses, and the newest achievement earns a medal for a day
+M=$(mktemp -d); echo $(( NOW - 400 * 86400 )) > "$M/born"
+p=$(run NOW=$NOW BACKUP_EVENTS="Backup" NOTIFY_DIR="$OK" STATE_DIR="$M")
+check "$p" "ACC=glasses,medal" "glasses after a year, medal for a new achievement"
+check "$p" "T3=ACHIEVEMENT: 100 DAYS WITHOUT AN ALERT!" "announces the newest achievement"
+rm -rf "$M"
+
+# 10 good backups -> achievement
+M=$(mktemp -d); for i in $(seq 1 10); do echo "$(( 1790000000 + i ))|Backup|1"; done > "$M/backups.log"
+p=$(run NOW=$NOW BACKUP_EVENTS="Backup" NOTIFY_DIR="$OK" STATE_DIR="$M")
+check "$p" "T3=ACHIEVEMENT: 10 GOOD BACKUPS!" "backup count achievement"
+rm -rf "$M"
+
+# Unraid upgraded since last run -> hat with the new version for a week
+M=$(mktemp -d); echo "7.3.6 0" > "$M/version"; echo 'version="7.4.0"' > "$M/unraid-version"
+p=$(run NOW=$NOW BACKUP_EVENTS="Backup" NOTIFY_DIR="$OK" STATE_DIR="$M" UNRAID_VERSION_FILE="$M/unraid-version")
+check "$p" "HAT=7.4" "hat shows the new major.minor"
+check "$p" "T3=UPGRADED TO UNRAID 7.4.0 - NEW HAT!" "upgrade news for a day"
+rm -rf "$M"
+
+# Sunday evening -> diary with the week's backups, scares and cache growth
+M=$(mktemp -d); echo "2026-11-29 400000000" > "$M/cache_history"
+p=$(run NOW=$(date -d "2026-12-06 20:00" +%s) BACKUP_EVENTS="Backup" NOTIFY_DIR="$OK" STATE_DIR="$M")
+check "$p" "T2=Dear diary, this week:" "diary on Sunday evening"
+check "$p" "T3=1 BACKUP   0 SCARES   CACHE +112 GB" "diary content"
+rm -rf "$M"
+
 # 03:00 -> sleeping
 p=$(run NOW=$(date -d "2026-12-01 03:00" +%s) BACKUP_EVENTS="Backup" NOTIFY_DIR="$OK")
 check "$p" "MOOD=sleep" "night mode between 1 and 7"
