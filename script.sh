@@ -103,7 +103,7 @@ build() {  # prints the payload; $1 = mode (loop|goodbye)
     main_pct=$(used_pct "$MAIN_DISK"); main_temp=$(disk "$MAIN_DISK" temp); cache_pct=$(used_pct "$CACHE_DISK")
 
     # --- problems: "title|subtitle|small line" ---
-    local alerts=() warns=()
+    local alerts=() warns=() seen=()   # seen: failed backups whose notification was already read
     while read -r name st err temp rot; do
         [ "$st" != "DISK_OK" ] && alerts+=("Disk problem|$name: ${st#DISK_}|CHECK MAIN > ARRAY DEVICES")
         [ "$err" != "0" ] && [ "$err" != "-" ] && alerts+=("Disk errors|$name: $err read/write errors|CHECK SMART")
@@ -122,7 +122,7 @@ build() {  # prints the payload; $1 = mode (loop|goodbye)
             local failed="Backup failed|${ev% Backup} - $(dow_hm "${last%%|*}")"
             # Black alert while the notification is unread; once read, a warning until the next good backup
             if notifications | grep -q "^${last%%|*}|$ev|.*|1$"; then alerts+=("$failed|CHECK THE BACKUP LOG")
-            else warns+=("$failed|CLEARS AFTER THE NEXT GOOD BACKUP"); fi
+            else seen+=("$failed|CLEARS AFTER THE NEXT GOOD BACKUP"); fi
         elif [ -n "$last_ok" ] && [ $(( t - last_ok )) -gt $(( BACKUP_MAX_DAYS * 86400 )) ]; then
             alerts+=("Backup overdue|$ev: last OK $(ago "$last_ok")|NO BACKUP IN $BACKUP_MAX_DAYS DAYS")
         fi
@@ -193,6 +193,12 @@ build() {  # prints the payload; $1 = mode (loop|goodbye)
     elif [ -n "$busy" ]; then mood=busy; line=$busy
     elif [ "$streams" -gt 0 ]; then mood=popcorn
         line="Movie night|$streams watching on Jellyfin|$trans TRANSCODING$outside"
+        if [ ${#seen[@]} -gt 0 ]; then   # a read backup warning steps aside, but stays on the small line
+            local what=${seen[0]#*|}; what=${what%% - *}
+            line="Movie night|$streams watching on Jellyfin|$trans TRANSCODING   ALSO: ${what^^} BACKUP FAILED"
+        fi
+    elif [ ${#seen[@]} -gt 0 ]; then mood=warn; line=${seen[0]}
+        [ ${#seen[@]} -gt 1 ] && line="${line}   +$(( ${#seen[@]} - 1 )) MORE"
     elif [ "$hour" -ge "$NIGHT_START" ] && [ "$hour" -lt "$NIGHT_END" ]; then
         mood=sleep; line="Sleeping|Until $NIGHT_END:00 - all good|$backups"
     else mood=happy; line="All good|$backups|$main$outside"; fi
