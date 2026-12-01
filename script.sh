@@ -225,6 +225,10 @@ case "$1" in
             echo "$(cat "$STATE_DIR/heartbeat") $(now)" > "$STATE_DIR/crashed"
         fi
         rm -f "$STATE_DIR/clean"
+        # Only one copy may run: stop the previous one (User Scripts' "Abort Script" leaves it running)
+        old=$(cat "$STATE_DIR/pid" 2>/dev/null)
+        [ -n "$old" ] && [ "$old" != $$ ] && grep -qa script.sh "/proc/$old/cmdline" 2>/dev/null && kill "$old"
+        echo $$ > "$STATE_DIR/pid"
         while true; do
             build loop | send
             now > "$STATE_DIR/heartbeat"
