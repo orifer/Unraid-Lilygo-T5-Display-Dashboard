@@ -1,7 +1,7 @@
 // E-paper status pet for an Unraid server.
 // script.sh decides what to show and POSTs it as plain text, one KEY=value per line:
 //   MOOD  happy|warn|panic|busy|sleep|hurt|popcorn|wave   DARK  1 = black top (alerts)
-//   T1 T2 T3  title, subtitle, small line   C1..C4  label|value   UP APPS STREAK ACC TIME
+//   T1 T2 T3  title, subtitle, small line   C1..C4  label|value   UP APPS STREAK ACC HAT TIME
 // The board only draws, plus what has to work without the server: the no-data screen,
 // full refreshes against ghosting, and the blink.
 // render_dashboard.py mirrors drawScreen() to preview it on a PC: keep them in sync.
@@ -93,7 +93,7 @@ void hatch(int x, int y, int w, int h, int step, uint16_t c) {
 }
 
 // ---------- the pet ----------
-void drawPet(const String& mood, const String& acc, bool eyesShut, bool dark) {
+void drawPet(const String& mood, const String& acc, const String& hat, bool eyesShut, bool dark) {
   uint16_t fg = dark ? WHITE : BLACK, bg = dark ? BLACK : WHITE;
 
   if (acc.indexOf("umbrella") >= 0) {  // drawn first: the case covers the handle
@@ -123,6 +123,11 @@ void drawPet(const String& mood, const String& acc, bool eyesShut, bool dark) {
       display.drawFastVLine(p[0], p[1] - 2, 5, fg);
     }
   }
+  if (hat.length() && acc.indexOf("umbrella") < 0) {  // top hat with the Unraid version, after an upgrade
+    display.fillRect(24, 0, 22, 14, fg);  // crown
+    display.fillRect(14, 14, 42, 3, fg);  // brim, one pixel clear of the case
+    fitText(35, 9, 20, hat, SMALL, 1, bg, 1);
+  }
 
   // eyes
   for (int ex : {27, 43}) {
@@ -143,6 +148,11 @@ void drawPet(const String& mood, const String& acc, bool eyesShut, bool dark) {
       display.fillCircle(ex, 32, 3, fg);
       display.drawPixel(ex + 1, 31, bg);
     }
+  }
+  if (acc.indexOf("glasses") >= 0 && acc.indexOf("shades") < 0 && mood != "gone") {  // a year old
+    display.drawCircle(27, 32, 5, fg);
+    display.drawCircle(43, 32, 5, fg);
+    display.drawFastHLine(32, 31, 6, fg);
   }
   if (acc.indexOf("shades") >= 0 && mood != "gone") {
     display.fillRoundRect(21, 28, 12, 8, 3, fg);
@@ -186,6 +196,12 @@ void drawPet(const String& mood, const String& acc, bool eyesShut, bool dark) {
     thick(46, 14, 58, 26, 3, bg);
     thick(58, 14, 46, 26, 3, bg);
   }
+  if (acc.indexOf("medal") >= 0) {  // new achievement: ribbon from the face, medal over the drive bays
+    display.fillTriangle(29, 47, 34, 47, 35, 54, bg);
+    display.fillTriangle(41, 47, 36, 47, 35, 54, bg);
+    display.fillCircle(35, 58, 5, bg);
+    display.drawCircle(35, 58, 3, fg);
+  }
   if (mood == "popcorn") {  // bucket over the drive bays, kernels on top
     const int kernels[][2] = {{24, 48}, {30, 45}, {36, 47}, {42, 44}, {47, 48}, {33, 42}, {40, 41}};
     for (auto& k : kernels) {
@@ -220,7 +236,7 @@ void drawScreen(const String& p, bool stale, bool eyesShut) {
   display.fillScreen(WHITE);
   if (dark) display.fillRect(0, 0, display.width(), 76, BLACK);
 
-  drawPet(mood, field(p, "ACC"), eyesShut, dark);
+  drawPet(mood, field(p, "ACC"), stale ? "" : field(p, "HAT"), eyesShut, dark);
   fitText(70, 30, 178, stale ? "No data" : field(p, "T1"), TITLE, 3, fg);
   fitText(70, 50, 178, stale ? "Last update " + field(p, "TIME") : field(p, "T2"), SUB, 2, fg);
   fitText(70, 67, 178, stale ? "SERVER OR SCRIPT DOWN?" : field(p, "T3"), SMALL, 1, fg);

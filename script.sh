@@ -17,7 +17,7 @@ CONFIG=${CONFIG:-/boot/config/plugins/epaper-dashboard/epaper.cfg}
 : "${BACKUP_MAX_DAYS:=8}" "${HDD_HOT:=50}" "${SSD_HOT:=70}" "${CPU_HOT:=80}" "${FULL_PCT:=90}"
 : "${CPU_SENSOR:=CPU}"                         # first `sensors` line matching this is the CPU temp
 : "${JELLYFIN_URL:=}" "${JELLYFIN_API_KEY:=}" "${LATITUDE:=}" "${LONGITUDE:=}"
-: "${EMHTTP:=/var/local/emhttp}" "${NOTIFY_DIR:=/tmp/notifications}"
+: "${EMHTTP:=/var/local/emhttp}" "${NOTIFY_DIR:=/tmp/notifications}" "${UNRAID_VERSION_FILE:=/etc/unraid-version}"
 : "${STATE_DIR:=/mnt/cache/appdata/epaper-dashboard}"
 
 now() { echo "${NOW:-$(date +%s)}"; }       # NOW is overridable for tests
@@ -175,9 +175,65 @@ build() {  # prints the payload; $1 = mode (loop|goodbye)
         [ "$wword" = CLEAR ] && [ "$wday" = 1 ] && [ "$wtemp" -ge 18 ] && acc="${acc:+$acc,}shades"
     fi
     local outside=""; [ -n "$wtemp" ] && outside="   OUT ${wtemp}C $wword"
+    local hour; hour=$(date -d "@$t" +%-H)
+
+    # --- memories: age, upgrades, achievements, diary. Files in $STATE_DIR change at most once a day,
+    #     except an upgrade or a new achievement. ---
+    local today news="" hat=""; today=$(date -d "@$t" +%F)
+    [ -f "$STATE_DIR/born" ] || echo "$t" > "$STATE_DIR/born"
+    local age_days=$(( (t - $(cat "$STATE_DIR/born")) / 86400 ))
+    [ $age_days -ge 365 ] && acc="${acc:+$acc,}glasses"   # a year together
+
+    local ver; ver=$(sed -n 's/^version="\(.*\)"/\1/p' "$UNRAID_VERSION_FILE" 2>/dev/null)
+    if [ -n "$ver" ]; then   # new hat for a week after each Unraid upgrade
+        local old_ver="" vts=0
+        [ -f "$STATE_DIR/version" ] && read -r old_ver vts < "$STATE_DIR/version"
+        if [ -z "$old_ver" ]; then echo "$ver 0" > "$STATE_DIR/version"; vts=0   # first run is not an upgrade
+        elif [ "$old_ver" != "$ver" ]; then echo "$ver $t" > "$STATE_DIR/version"; vts=$t; fi
+        if [ "$vts" -gt 0 ] && [ $(( t - vts )) -lt 604800 ]; then
+            hat=$(echo "$ver" | cut -d. -f1,2)
+            [ $(( t - vts )) -lt 86400 ] && news="UPGRADED TO UNRAID $ver - NEW HAT!"
+        fi
+    fi
+
+    local alog="$STATE_DIR/alerts.log"; touch "$alog"   # one line per day that had an alert
+    [ ${#alerts[@]} -gt 0 ] && [ "$(tail -1 "$alog")" != "$today" ] && echo "$today" >> "$alog"
+    local calm_days=$age_days
+    [ -s "$alog" ] && calm_days=$(( (t - $(date -d "$(tail -1 "$alog")" +%s)) / 86400 ))
+
+    local chist="$STATE_DIR/cache_history" cused; cused=$(disk "$CACHE_DISK" fsUsed)   # "date KB", last 30 days
+    if [ -n "$cused" ] && [ "$(tail -1 "$chist" 2>/dev/null | cut -d' ' -f1)" != "$today" ]; then
+        { cat "$chist" 2>/dev/null; echo "$today $cused"; } | tail -30 > "$chist.new" && mv "$chist.new" "$chist"
+    fi
+
+    local ach="$STATE_DIR/achievements.log" up_days nbackups; touch "$ach"   # ts|key|label, each earned once
+    up_days=$(awk '{print int($1/86400)}' /proc/uptime 2>/dev/null)
+    nbackups=$(grep -c '|1$' "$STATE_DIR/backups.log")
+    earn() { grep -q "|$1|" "$ach" || echo "$t|$1|$2" >> "$ach"; }
+    for n in 30 100 365; do [ "${up_days:-0}" -ge $n ] && earn "up$n" "$n DAYS UP"; done
+    for n in 10 52 100; do [ "$nbackups" -ge $n ] && earn "backups$n" "$n GOOD BACKUPS"; done
+    for n in 30 100; do [ "$calm_days" -ge $n ] && earn "calm$n" "$n DAYS WITHOUT AN ALERT"; done
+    local newest; newest=$(sort -s -n -t"|" -k1,1 "$ach" | tail -1)   # same second: last earned wins
+    if [ -n "$newest" ] && [ $(( t - ${newest%%|*} )) -lt 86400 ]; then   # wear the medal for a day
+        acc="${acc:+$acc,}medal"; news="ACHIEVEMENT: ${newest##*|}!"
+    fi
+
+    local diary=""   # Sunday evening: the week in one line
+    if [ "$(date -d "@$t" +%u)" = 7 ] && [ "$hour" -ge 18 ]; then
+        local week_ago wb ws c0 gb
+        week_ago=$(date -d "@$(( t - 604800 ))" +%F)
+        wb=$(awk -F'|' -v s=$(( t - 604800 )) '$1 >= s && $3 == 1' "$STATE_DIR/backups.log" | wc -l)
+        ws=$(awk -v s="$week_ago" '$1 > s' "$alog" | wc -l)
+        c0=$(awk -v s="$week_ago" '$1 >= s {print $2; exit}' "$chist")
+        diary="$wb BACKUP$([ "$wb" = 1 ] || echo S)   $ws SCARE$([ "$ws" = 1 ] || echo S)"
+        if [ -n "$c0" ] && [ -n "$cused" ]; then
+            gb=$(( (cused - c0) / 1048576 )); [ $gb -ge 0 ] && gb="+$gb"
+            diary="$diary   CACHE $gb GB"
+        fi
+    fi
 
     # --- pick one state, most important first ---
-    local mood dark=0 line hour; hour=$(date -d "@$t" +%-H)
+    local mood dark=0 line
     local backups="No backup seen yet"; [ -n "$ok_ts" ] && backups="Backups OK, $(ago "$ok_ts")"
     local main=""
     [ -n "$main_pct" ] && main="MAIN ${main_pct}% ${main_temp}C"
@@ -201,12 +257,14 @@ build() {  # prints the payload; $1 = mode (loop|goodbye)
         [ ${#seen[@]} -gt 1 ] && line="${line}   +$(( ${#seen[@]} - 1 )) MORE"
     elif [ "$hour" -ge "$NIGHT_START" ] && [ "$hour" -lt "$NIGHT_END" ]; then
         mood=sleep; line="Sleeping|Until $NIGHT_END:00 - all good|$backups"
+    elif [ -n "$news" ]; then mood=happy; line="All good|$backups|$news"
+    elif [ -n "$diary" ]; then mood=happy; line="All good|Dear diary, this week:|$diary"
     else mood=happy; line="All good|$backups|$main$outside"; fi
 
     IFS='|' read -r t1 t2 t3 <<< "$line"
     { echo "MOOD=$mood"; echo "DARK=$dark"; echo "T1=$t1"; echo "T2=$t2"; echo "T3=$t3"
       echo "C1=CPU|${cpu:---}%"; echo "C2=CPU TEMP|${ctemp:---}C"; echo "C3=RAM|${ram:---}%"; echo "C4=CACHE|${cache_pct:---}%"
-      echo "UP=${up:---}"; echo "APPS=${apps:---}"; echo "STREAK=$(streak)"; echo "ACC=$acc"; echo "TIME=$(hm "$t")"
+      echo "UP=${up:---}"; echo "APPS=${apps:---}"; echo "STREAK=$(streak)"; echo "ACC=$acc"; echo "HAT=$hat"; echo "TIME=$(hm "$t")"
     } | LC_ALL=C tr -cd '\n\40-\176'   # the display fonts are plain ASCII
 }
 
