@@ -160,7 +160,7 @@ build() {  # prints the payload; $1 = mode (loop|goodbye)
     # --- Jellyfin: sessions that are playing something have a NowPlayingItem ---
     local streams=0 trans=0 json
     if [ -n "$JELLYFIN_URL" ] && [ -n "$JELLYFIN_API_KEY" ]; then
-        json=$(curl -s -m 5 -H "X-Emby-Token: $JELLYFIN_API_KEY" "$JELLYFIN_URL/Sessions")
+        json=$(curl -s -m 5 -H "Authorization: MediaBrowser Token=\"$JELLYFIN_API_KEY\"" "$JELLYFIN_URL/Sessions")
         streams=$(echo "$json" | grep -o '"NowPlayingItem"' | wc -l)
         trans=$(echo "$json" | grep -o '"PlayMethod": *"Transcode"' | wc -l)
     fi
