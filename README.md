@@ -10,7 +10,7 @@ server-shaped pet. Its face and the top half of the screen change with what's ha
 | Alert | failed or overdue backup, disk error, unread Unraid alert | top turns black, X eyes |
 | Warning | disk or CPU hot, cache or main disk almost full | flat mouth, sweat drop |
 | Backing up | the backup disk is spinning | focused eyes, GB copied so far |
-| Movie night | someone is streaming from Plex | popcorn |
+| Movie night | someone is streaming from Jellyfin | popcorn |
 | Sleeping | 1:00-7:00 with nothing else to show | eyes closed, no refreshes |
 | Crashed | first 12 h after a reboot without a clean shutdown | bandage, when it was last seen |
 | Goodbye | clean shutdown | waving |
@@ -52,7 +52,7 @@ TIME=14:05
 **Unraid** (User Scripts plugin):
 
 1. Put `script.sh` in `/boot/config/plugins/epaper-dashboard/` and copy `epaper.cfg.example` next to it as
-   `epaper.cfg` (disks, backup notification names, optional Plex token and coordinates for the weather).
+   `epaper.cfg` (disks, backup notification names, optional Jellyfin API key and coordinates for the weather).
 2. Check what it would send: `bash /boot/config/plugins/epaper-dashboard/script.sh dry-run`
 3. Add two user scripts that just call it (the flash drive can't run files directly, hence `bash`):
    - **epaper-dashboard**, schedule **At Startup of Array**:

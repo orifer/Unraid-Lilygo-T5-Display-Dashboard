@@ -16,7 +16,7 @@ CONFIG=${CONFIG:-/boot/config/plugins/epaper-dashboard/epaper.cfg}
 : "${BACKUP_EVENTS:=Backup|Appdata Backup}"   # notification "event" names of the backup jobs
 : "${BACKUP_MAX_DAYS:=8}" "${HDD_HOT:=50}" "${SSD_HOT:=70}" "${CPU_HOT:=80}" "${FULL_PCT:=90}"
 : "${CPU_SENSOR:=CPU}"                         # first `sensors` line matching this is the CPU temp
-: "${PLEX_URL:=}" "${PLEX_TOKEN:=}" "${LATITUDE:=}" "${LONGITUDE:=}"
+: "${JELLYFIN_URL:=}" "${JELLYFIN_API_KEY:=}" "${LATITUDE:=}" "${LONGITUDE:=}"
 : "${EMHTTP:=/var/local/emhttp}" "${NOTIFY_DIR:=/tmp/notifications}"
 : "${STATE_DIR:=/mnt/cache/appdata/epaper-dashboard}"
 
@@ -157,13 +157,12 @@ build() {  # prints the payload; $1 = mode (loop|goodbye)
         else rm -f "$crash"; fi
     fi
 
-    # --- Plex ---
-    local streams=0 trans=0 xml
-    if [ -n "$PLEX_URL" ] && [ -n "$PLEX_TOKEN" ]; then
-        xml=$(curl -s -m 5 -H "X-Plex-Token: $PLEX_TOKEN" "$PLEX_URL/status/sessions")
-        streams=$(echo "$xml" | grep -o '<MediaContainer size="[0-9]*"' | grep -o '[0-9]*$' | head -1)
-        trans=$(echo "$xml" | grep -o '<TranscodeSession' | wc -l)
-        : "${streams:=0}"
+    # --- Jellyfin: sessions that are playing something have a NowPlayingItem ---
+    local streams=0 trans=0 json
+    if [ -n "$JELLYFIN_URL" ] && [ -n "$JELLYFIN_API_KEY" ]; then
+        json=$(curl -s -m 5 -H "X-Emby-Token: $JELLYFIN_API_KEY" "$JELLYFIN_URL/Sessions")
+        streams=$(echo "$json" | grep -o '"NowPlayingItem"' | wc -l)
+        trans=$(echo "$json" | grep -o '"PlayMethod": *"Transcode"' | wc -l)
     fi
 
     # --- weather: words for the small line, accessories for the pet ---
@@ -193,7 +192,7 @@ build() {  # prints the payload; $1 = mode (loop|goodbye)
         [ ${#warns[@]} -gt 1 ] && line="${line}   +$(( ${#warns[@]} - 1 )) MORE"
     elif [ -n "$busy" ]; then mood=busy; line=$busy
     elif [ "$streams" -gt 0 ]; then mood=popcorn
-        line="Movie night|$streams watching on Plex|$trans TRANSCODING$outside"
+        line="Movie night|$streams watching on Jellyfin|$trans TRANSCODING$outside"
     elif [ "$hour" -ge "$NIGHT_START" ] && [ "$hour" -lt "$NIGHT_END" ]; then
         mood=sleep; line="Sleeping|Until $NIGHT_END:00 - all good|$backups"
     else mood=happy; line="All good|$backups|$main$outside"; fi

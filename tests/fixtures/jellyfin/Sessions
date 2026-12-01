@@ -1,0 +1,7 @@
+[
+  {"Id": "a1", "UserName": "alice", "Client": "Jellyfin Web", "PlayState": {"PlayMethod": "DirectPlay", "IsPaused": false},
+   "NowPlayingItem": {"Name": "Some Film", "Type": "Movie"}},
+  {"Id": "b2", "UserName": "bob", "Client": "Android TV", "PlayState": {"PlayMethod": "Transcode", "IsPaused": false},
+   "NowPlayingItem": {"Name": "Some Episode", "Type": "Episode"}, "TranscodingInfo": {"VideoCodec": "h264"}},
+  {"Id": "c3", "UserName": "carol", "Client": "Jellyfin Mobile", "PlayState": {}, "NowPlayingQueue": []}
+]

@@ -40,6 +40,13 @@ check "$p" "MOOD=busy" "backup disk spinning -> busy"
 p=$(run NOW=$(( NOW + 9 * 86400 )) BACKUP_EVENTS="Backup" NOTIFY_DIR="$OK")
 check "$p" "T1=Backup overdue" "no backup for 9 days"
 
+# Two people streaming from Jellyfin (one transcoding, one idle session) -> movie night
+base=$(pwd -W 2>/dev/null || pwd)
+p=$(run NOW=$NOW BACKUP_EVENTS="Backup" NOTIFY_DIR="$OK" JELLYFIN_API_KEY=test JELLYFIN_URL="file:///${base#/}/$F/jellyfin")
+check "$p" "MOOD=popcorn" "jellyfin streams -> movie night"
+check "$p" "T2=2 watching on Jellyfin" "counts only sessions that are playing"
+check "$p" "T3=1 TRANSCODING" "counts transcodes"
+
 # 03:00 -> sleeping
 p=$(run NOW=$(date -d "2026-12-01 03:00" +%s) BACKUP_EVENTS="Backup" NOTIFY_DIR="$OK")
 check "$p" "MOOD=sleep" "night mode between 1 and 7"
