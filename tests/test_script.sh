@@ -22,7 +22,6 @@ p=$(run NOW=$NOW NOTIFY_DIR="$READ")
 check "$p" "MOOD=warn" "read failure is a warning"
 check "$p" "DARK=0" "warning keeps the top white"
 check "$p" "T3=CLEARS AFTER THE NEXT GOOD BACKUP" "warning explains when it clears"
-rm -rf "$READ"
 
 # Only the successful rsync notification -> all good
 OK=$(mktemp -d); mkdir -p "$OK/unread"; cp $F/notifications/unread/Backup_*.notify "$OK/unread/"
@@ -46,6 +45,12 @@ p=$(run NOW=$NOW BACKUP_EVENTS="Backup" NOTIFY_DIR="$OK" JELLYFIN_API_KEY=test J
 check "$p" "MOOD=popcorn" "jellyfin streams -> movie night"
 check "$p" "T2=2 watching on Jellyfin" "counts only sessions that are playing"
 check "$p" "T3=1 TRANSCODING" "counts transcodes"
+
+# Movie night beats a read backup failure, which moves to the small line
+p=$(run NOW=$NOW NOTIFY_DIR="$READ" JELLYFIN_API_KEY=test JELLYFIN_URL="file:///${base#/}/$F/jellyfin")
+check "$p" "MOOD=popcorn" "movie night outranks a read backup warning"
+check "$p" "T3=1 TRANSCODING   ALSO: APPDATA BACKUP FAILED" "read warning stays on the small line"
+rm -rf "$READ"
 
 # 03:00 -> sleeping
 p=$(run NOW=$(date -d "2026-12-01 03:00" +%s) BACKUP_EVENTS="Backup" NOTIFY_DIR="$OK")
