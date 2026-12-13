@@ -4,6 +4,7 @@
 ESP32_IP=192.168.1.5
 MAIN_DISK=disk2            # section name in /var/local/emhttp/disks.ini
 BACKUP_DISK=disk1          # only spins for backups: spinning = "Backing up"
+BACKUP_MAX_HOURS=3         # ...until a backup result arrives, or for at most this long
 CACHE_DISK=cache
 INTERVAL=300               # seconds between updates
 NIGHT_START=1              # sleeping screen from 1:00...

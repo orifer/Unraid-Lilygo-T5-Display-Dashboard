@@ -9,7 +9,7 @@ server-shaped pet. Its face and the top half of the screen change with what's ha
 | All good | nothing to report | smiling; weather on the small line |
 | Alert | failed or overdue backup, disk error, unread Unraid alert | top turns black, X eyes |
 | Warning | disk or CPU hot, cache or main disk almost full | flat mouth, sweat drop |
-| Backing up | the backup disk is spinning | focused eyes, GB copied so far |
+| Backing up | the backup disk is spinning, until a backup result arrives (3 h at most) | focused eyes, GB copied so far |
 | Movie night | someone is streaming from Jellyfin | popcorn |
 | Sleeping | 1:00-7:00 with nothing else to show | eyes closed, no refreshes |
 | Crashed | first 12 h after a reboot without a clean shutdown | bandage, when it was last seen |

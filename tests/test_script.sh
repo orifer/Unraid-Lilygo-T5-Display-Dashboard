@@ -34,6 +34,17 @@ check "$p" "STREAK=-------1" "rsync OK this week"
 mkdir -p "$STATE/emhttp"; sed '/\["disk1"\]/,/^\[/ s/spundown="1"/spundown="0"/' $F/emhttp/disks.ini > "$STATE/emhttp/disks.ini"
 p=$(env CONFIG=/nonexistent EMHTTP="$STATE/emhttp" NOTIFY_DIR="$OK" NOTIFY_ARCHIVE=/nonexistent STATE_DIR="$STATE" NOW=$NOW BACKUP_EVENTS="Backup" bash script.sh dry-run)
 check "$p" "MOOD=busy" "backup disk spinning -> busy"
+spun() {  # spun <seconds since spin-up> <backups.log line or ""> -> payload with the backup disk awake
+    local S; S=$(mktemp -d); echo "$(( NOW - $1 )) 0" > "$S/backup_spin"; [ -n "$2" ] && echo "$2" > "$S/backups.log"
+    env CONFIG=/nonexistent EMHTTP="$STATE/emhttp" NOTIFY_DIR="$OK" NOTIFY_ARCHIVE=/nonexistent STATE_DIR="$S" \
+        NOW=$NOW BACKUP_EVENTS="Backup" bash script.sh dry-run; rm -rf "$S"
+}
+p=$(spun 7200 "$(( NOW - 9000 ))|Backup|1")
+check "$p" "MOOD=busy" "a result from before the spin-up does not end it"
+p=$(spun 7200 "$(( NOW - 3600 ))|Backup|1")
+check "$p" "MOOD=happy" "disk still awake after the backup reported -> done"
+p=$(spun 11000 "")
+check "$p" "MOOD=happy" "no result after BACKUP_MAX_HOURS -> done"
 
 # 9 days later with no new backups -> overdue alert
 p=$(run NOW=$(( NOW + 9 * 86400 )) BACKUP_EVENTS="Backup" NOTIFY_DIR="$OK")

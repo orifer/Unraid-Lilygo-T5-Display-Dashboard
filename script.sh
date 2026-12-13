@@ -14,7 +14,7 @@ CONFIG=${CONFIG:-/boot/config/plugins/epaper-dashboard/epaper.cfg}
 : "${MAIN_DISK:=disk2}" "${BACKUP_DISK:=disk1}" "${CACHE_DISK:=cache}"
 : "${INTERVAL:=300}" "${NIGHT_START:=1}" "${NIGHT_END:=7}"
 : "${BACKUP_EVENTS:=Backup|Appdata Backup}"   # notification "event" names of the backup jobs
-: "${BACKUP_MAX_DAYS:=8}" "${HDD_HOT:=50}" "${SSD_HOT:=70}" "${CPU_HOT:=80}" "${FULL_PCT:=90}"
+: "${BACKUP_MAX_HOURS:=3}" "${BACKUP_MAX_DAYS:=8}" "${HDD_HOT:=50}" "${SSD_HOT:=70}" "${CPU_HOT:=80}" "${FULL_PCT:=90}"
 : "${CPU_SENSOR:=CPU}"                         # first `sensors` line matching this is the CPU temp
 : "${JELLYFIN_URL:=}" "${JELLYFIN_API_KEY:=}" "${LATITUDE:=}" "${LONGITUDE:=}"
 : "${EMHTTP:=/var/local/emhttp}" "${NOTIFY_DIR:=/tmp/notifications}" "${UNRAID_VERSION_FILE:=/etc/unraid-version}"
@@ -142,14 +142,19 @@ build() {  # prints the payload; $1 = mode (loop|goodbye)
     [ -n "$cache_pct" ] && [ "$cache_pct" -ge "$FULL_PCT" ] && warns+=("Almost full|Cache ${cache_pct}% used|RUN THE MOVER?")
     [ -n "$main_pct" ] && [ "$main_pct" -ge "$FULL_PCT" ] && warns+=("Almost full|Main disk ${main_pct}% used|TIME FOR A BIGGER DISK")
 
-    # --- backup in progress: the backup disk only spins for backups ---
+    # --- backup in progress: the backup disk only spins for backups. It can stay awake for hours after
+    #     one, so the backup is over once a result came in since it spun up, or after BACKUP_MAX_HOURS. ---
     local busy="" spin="$STATE_DIR/backup_spin"
     if [ "$(disk "$BACKUP_DISK" spundown)" = "0" ]; then
         local used; used=$(disk "$BACKUP_DISK" fsUsed)
         [ -f "$spin" ] || echo "$t $used" > "$spin"
         read -r s0 u0 < "$spin"
         local gb=$(( (used - u0) / 1048576 )); [ $gb -lt 0 ] && gb=0
-        busy="Backing up|Since $(hm "$s0")   +$gb GB|BACKUP DISK $(disk "$BACKUP_DISK" temp)C"
+        # it spun up somewhere in the INTERVAL before we noticed
+        if ! awk -F'|' -v s=$(( s0 - INTERVAL )) '$1 >= s {f=1} END{exit !f}' "$STATE_DIR/backups.log" &&
+           [ $(( t - s0 )) -lt $(( BACKUP_MAX_HOURS * 3600 )) ]; then
+            busy="Backing up|Since $(hm "$s0")   +$gb GB|BACKUP DISK $(disk "$BACKUP_DISK" temp)C"
+        fi
     else
         rm -f "$spin"
     fi
