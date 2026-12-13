@@ -18,6 +18,7 @@ CONFIG=${CONFIG:-/boot/config/plugins/epaper-dashboard/epaper.cfg}
 : "${CPU_SENSOR:=CPU}"                         # first `sensors` line matching this is the CPU temp
 : "${JELLYFIN_URL:=}" "${JELLYFIN_API_KEY:=}" "${LATITUDE:=}" "${LONGITUDE:=}"
 : "${EMHTTP:=/var/local/emhttp}" "${NOTIFY_DIR:=/tmp/notifications}" "${UNRAID_VERSION_FILE:=/etc/unraid-version}"
+: "${NOTIFY_ARCHIVE:=/boot/config/plugins/dynamix/notifications/archive}"   # where Unraid keeps read ones
 : "${STATE_DIR:=/mnt/cache/appdata/epaper-dashboard}"
 
 now() { echo "${NOW:-$(date +%s)}"; }       # NOW is overridable for tests
@@ -43,21 +44,26 @@ disks_table() {  # name status numErrors temp rotational, one line per present d
         END{if (n) print n, st, err, t, rot}' "$EMHTTP/disks.ini" | grep -v ' DISK_NP'
 }
 
-notifications() {  # ts|event|importance|subject|unread   for every unread and archived notification
-    for f in "$NOTIFY_DIR"/unread/*.notify "$NOTIFY_DIR"/archive/*.notify; do
+notifications() {  # ts|event|importance|subject|description|unread   for every unread and read notification
+    local f
+    for f in "$NOTIFY_DIR"/unread/*.notify "$NOTIFY_DIR"/archive/*.notify "$NOTIFY_ARCHIVE"/*.notify; do
         [ -f "$f" ] || continue
-        awk -v u="$([[ $f == */unread/* ]] && echo 1 || echo 0)" '
-            {k=substr($0,1,index($0,"=")-1); v=substr($0,index($0,"=")+1); gsub(/^"|"$/,"",v); a[k]=v}
-            END{print a["timestamp"] "|" a["event"] "|" a["importance"] "|" a["subject"] "|" u}' "$f"
-    done
+        awk -v u="$([[ $f == "$NOTIFY_DIR"/unread/* ]] && echo 1 || echo 0)" '
+            {k=substr($0,1,index($0,"=")-1); v=substr($0,index($0,"=")+1); gsub(/^"|"$/,"",v); gsub(/\|/,"/",v); a[k]=v}
+            END{print a["timestamp"] "|" a["event"] "|" a["importance"] "|" a["subject"] "|" a["description"] "|" u}' "$f"
+    done | sort -u
 }
 
 record_backups() {  # keep every backup result in $STATE_DIR/backups.log (ts|event|1 ok / 0 failed)
     local log="$STATE_DIR/backups.log"
     touch "$log"
+    # A failure is an alert or warning. A success has to say so: backup jobs also send normal notifications
+    # that are not a finished backup (Appdata Backup: "Still running", "Container ... updated!").
     notifications | awk -F'|' -v ev="$BACKUP_EVENTS" '
         BEGIN{n=split(ev, e, "|"); for (i=1;i<=n;i++) want[e[i]]=1}
-        want[$2] {print $1 "|" $2 "|" ($3=="alert" || $3=="warning" ? 0 : 1)}' | cat "$log" - | sort -u -t'|' -k1,2 > "$log.new"
+        !want[$2] {next}
+        $3=="alert" || $3=="warning" {print $1 "|" $2 "|0"; next}
+        tolower($4 " " $5) ~ /success|done|complete/ {print $1 "|" $2 "|1"}' | cat "$log" - | sort -u -t'|' -k1,2 > "$log.new"
     cmp -s "$log" "$log.new" && rm "$log.new" || mv "$log.new" "$log"   # write only when changed
 }
 
@@ -128,7 +134,7 @@ build() {  # prints the payload; $1 = mode (loop|goodbye)
         fi
         if [ -n "$last_ok" ] && { [ -z "$ok_ts" ] || [ "$last_ok" -lt "$ok_ts" ]; }; then ok_ts=$last_ok; fi
     done
-    while IFS='|' read -r nts nev nimp nsub nunread; do   # other unread alerts from Unraid itself
+    while IFS='|' read -r nts nev nimp nsub ndesc nunread; do   # other unread alerts from Unraid itself
         [[ "|$BACKUP_EVENTS|" == *"|$nev|"* ]] && continue
         [ "$nimp" = "alert" ] && [ "$nunread" = 1 ] && alerts+=("Unraid alert|$nsub|$nev")
     done < <(notifications)

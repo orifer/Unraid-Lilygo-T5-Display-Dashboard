@@ -59,6 +59,9 @@ TIME=14:05
 
 1. Put `script.sh` in `/boot/config/plugins/epaper-dashboard/` and copy `epaper.cfg.example` next to it as
    `epaper.cfg` (disks, backup notification names, optional Jellyfin API key and coordinates for the weather).
+   Backups are followed through Unraid notifications: a warning or alert from a backup job is a failure, and
+   a success has to say so ("successful", "done", "completed"). The Appdata Backup plugin only notifies on
+   errors by default: turn on its success notification, or a failure stays on screen after a good backup.
 2. Check what it would send: `bash /boot/config/plugins/epaper-dashboard/script.sh dry-run`
 3. Add two user scripts that just call it (the flash drive can't run files directly, hence `bash`):
    - **epaper-dashboard**, schedule **At Startup of Array**:

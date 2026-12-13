@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.." || exit 1
 F=tests/fixtures
 fail=0
 check() { grep -qxF "$2" <<< "$1" || { echo "FAIL [$3]: expected '$2' in:"; echo "$1"; fail=1; }; }
-run() { env CONFIG=/nonexistent EMHTTP=$F/emhttp NOTIFY_DIR=$F/notifications STATE_DIR="$STATE" "$@" bash script.sh dry-run; }
+run() { env CONFIG=/nonexistent EMHTTP=$F/emhttp NOTIFY_DIR=$F/notifications NOTIFY_ARCHIVE=/nonexistent STATE_DIR="$STATE" "$@" bash script.sh dry-run; }
 
 STATE=$(mktemp -d)
 NOW=1796040000   # Mon 30 Nov 2026, afternoon
@@ -32,7 +32,7 @@ check "$p" "STREAK=-------1" "rsync OK this week"
 
 # Backup disk spinning -> backing up
 mkdir -p "$STATE/emhttp"; sed '/\["disk1"\]/,/^\[/ s/spundown="1"/spundown="0"/' $F/emhttp/disks.ini > "$STATE/emhttp/disks.ini"
-p=$(env CONFIG=/nonexistent EMHTTP="$STATE/emhttp" NOTIFY_DIR="$OK" STATE_DIR="$STATE" NOW=$NOW BACKUP_EVENTS="Backup" bash script.sh dry-run)
+p=$(env CONFIG=/nonexistent EMHTTP="$STATE/emhttp" NOTIFY_DIR="$OK" NOTIFY_ARCHIVE=/nonexistent STATE_DIR="$STATE" NOW=$NOW BACKUP_EVENTS="Backup" bash script.sh dry-run)
 check "$p" "MOOD=busy" "backup disk spinning -> busy"
 
 # 9 days later with no new backups -> overdue alert
@@ -50,6 +50,28 @@ check "$p" "T3=1 TRANSCODING" "counts transcodes"
 p=$(run NOW=$NOW NOTIFY_DIR="$READ" JELLYFIN_API_KEY=test JELLYFIN_URL="file:///${base#/}/$F/jellyfin")
 check "$p" "MOOD=popcorn" "movie night outranks a read backup warning"
 check "$p" "T3=1 TRANSCODING   ALSO: APPDATA BACKUP FAILED" "read warning stays on the small line"
+rm -rf "$READ"
+
+READ=$(mktemp -d); mkdir -p "$READ/unread" "$READ/archive"
+cp $F/notifications/unread/Backup_*.notify "$READ/unread/"; cp $F/notifications/unread/Appdata_*.notify "$READ/archive/"
+# Appdata Backup notifications that are not a finished backup must not clear the failure
+note() { printf 'timestamp=%s\nevent="Appdata Backup"\nsubject="%s"\ndescription="%s"\nimportance="normal"\n' "$2" "$3" "$4" > "$1/Appdata_Backup_$2.notify"; }
+note "$READ/archive" 1796020000 "Appdata Backup" "Still running"
+note "$READ/archive" 1796021000 "Appdata Backup" "Container 'plex' updated!"
+p=$(run NOW=$NOW NOTIFY_DIR="$READ")
+check "$p" "T1=Backup failed" "'still running' and 'updated' are not a good backup"
+
+# ...but its success notification ("Backup done") does
+note "$READ/archive" 1796030000 "Appdata Backup" "Backup done [0h, 12m]!"
+p=$(run NOW=$NOW NOTIFY_DIR="$READ")
+check "$p" "MOOD=happy" "appdata success clears the failure"
+check "$p" "T2=Backups OK, 6h ago" "shows the older of the two jobs' last good backup"
+
+# Read notifications that Unraid moved to the archive on the flash drive count too
+ARCH=$(mktemp -d); mv "$READ"/archive/* "$ARCH"/
+p=$(run NOW=$NOW NOTIFY_DIR="$READ" NOTIFY_ARCHIVE="$ARCH")
+check "$p" "MOOD=happy" "reads the flash archive"
+rm -rf "$ARCH"
 rm -rf "$READ"
 
 # A year together with no alerts -> glasses, and the newest achievement earns a medal for a day
