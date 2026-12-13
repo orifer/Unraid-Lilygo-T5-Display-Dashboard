@@ -9,6 +9,8 @@ INTERVAL=300               # seconds between updates
 NIGHT_START=1              # sleeping screen from 1:00...
 NIGHT_END=7                # ...until 7:00 (alerts and backups still show)
 BACKUP_EVENTS="Backup|Appdata Backup"   # notification "event" names of your backup jobs
+                           # Appdata Backup: turn on its success notification, it is off by default
+NOTIFY_ARCHIVE=/boot/config/plugins/dynamix/notifications/archive   # read notifications
 BACKUP_MAX_DAYS=8          # alert when the last successful backup is older than this
 HDD_HOT=50 SSD_HOT=70 CPU_HOT=80 FULL_PCT=90
 CPU_SENSOR=CPU             # first line of `sensors` that contains this is the CPU temperature
