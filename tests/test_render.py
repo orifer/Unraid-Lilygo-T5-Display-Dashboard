@@ -18,6 +18,13 @@ assert textW(THUMB, "") == 0
 for mood in ("happy", "warn", "panic", "busy", "sleep", "hurt", "popcorn", "wave", "unknown"):
     for acc in ("", "umbrella,frost,shades", "glasses,medal"):
         drawScreen(Display(), SAMPLE.replace("MOOD=happy", "MOOD=" + mood).replace("ACC=", "ACC=" + acc))
+for act in ("coffee", "reading", "music", "juggle", "workout", "plant", "snack", "stars", "wink", "unknown"):
+    for frame in (0, 1):
+        d = Display()
+        drawScreen(d, SAMPLE.replace("ACC=", "ACC=\nDO=" + act), frame=frame)
+        if act != "unknown":                     # props stay in the pet's corner, left of the text
+            assert not any(d.px[y][x] != Display().px[y][x] for y in range(77) for x in range(69, 70)), act
+drawScreen(Display(), SAMPLE + "\nDO=coffee", stale=True)   # no data: no activity
 drawScreen(Display(), SAMPLE, stale=True)
 drawScreen(Display(), "")                        # empty payload must not crash
 print("all render tests passed")

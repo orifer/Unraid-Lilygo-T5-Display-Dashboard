@@ -112,6 +112,32 @@ check "$p" "T2=Dear diary, this week:" "diary on Sunday evening"
 check "$p" "T3=1 BACKUP   0 SCARES   CACHE +112 GB" "diary content"
 rm -rf "$M"
 
+# Idle activities: one at a time, fitting the hour and the weather, kept for 15 minutes, never twice in a row
+p=$(run NOW=$NOW BACKUP_EVENTS="Backup" NOTIFY_DIR="$OK")
+check "$p" "MOOD=happy" "an activity is still the happy state"
+grep -qE '^DO=(coffee|reading|music|juggle|workout|plant|snack|stars|wink|)$' <<< "$p" || { echo "FAIL [activity]: $p"; fail=1; }
+p=$(run NOW=$NOW)
+check "$p" "DO=" "no activity during an alert"
+M=$(mktemp -d); echo "$(( NOW / 900 )) juggle|Juggling bits" > "$M/activity"
+p=$(run NOW=$NOW BACKUP_EVENTS="Backup" NOTIFY_DIR="$OK" STATE_DIR="$M")
+check "$p" "DO=juggle" "keeps the activity for its 15 minutes"
+check "$p" "T1=Juggling bits" "activity caption is the title"
+echo "$(( NOW / 900 - 1 )) juggle|Juggling bits" > "$M/activity"
+p=$(run NOW=$NOW BACKUP_EVENTS="Backup" NOTIFY_DIR="$OK" STATE_DIR="$M")
+grep -qx 'DO=juggle' <<< "$p" && { echo "FAIL [new activity after 15 minutes]"; fail=1; }
+echo "12 61 1" > "$M/weather"; rm -f "$M/activity"   # raining: umbrella, so nothing above the head
+seen=""
+for i in $(seq 0 19); do   # every 30 minutes between 9:00 and 19:00
+    p=$(run NOW=$(( $(date -d "2026-12-01 09:00" +%s) + i * 1800 )) BACKUP_EVENTS="Backup" NOTIFY_DIR="$OK" STATE_DIR="$M" LATITUDE=1 LONGITUDE=1)
+    seen="$seen $(sed -n 's/^DO=//p' <<< "$p")"
+done
+[[ " $seen " =~ \ (music|juggle|workout|stars)\  ]] && { echo "FAIL [umbrella leaves no room above the head]:$seen"; fail=1; }
+rm -rf "$M"
+M=$(mktemp -d); T=$(date -d "2026-12-01 15:00" +%s); echo "$(( T / 900 )) coffee|Coffee break" > "$M/activity"
+p=$(run NOW=$T BACKUP_EVENTS="Backup" NOTIFY_DIR="$OK" STATE_DIR="$M")
+grep -qx 'DO=coffee' <<< "$p" && { echo "FAIL [coffee only in the morning]"; fail=1; }
+rm -rf "$M"
+
 # 03:00 -> sleeping
 p=$(run NOW=$(date -d "2026-12-01 03:00" +%s) BACKUP_EVENTS="Backup" NOTIFY_DIR="$OK")
 check "$p" "MOOD=sleep" "night mode between 1 and 7"
