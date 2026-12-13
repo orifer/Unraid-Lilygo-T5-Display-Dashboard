@@ -1,9 +1,10 @@
 // E-paper status pet for an Unraid server.
 // script.sh decides what to show and POSTs it as plain text, one KEY=value per line:
 //   MOOD  happy|warn|panic|busy|sleep|hurt|popcorn|wave   DARK  1 = black top (alerts)
-//   T1 T2 T3  title, subtitle, small line   C1..C4  label|value   UP APPS STREAK ACC HAT TIME
+//   T1 T2 T3  title, subtitle, small line   C1..C4  label|value   UP APPS STREAK ACC HAT DO TIME
+//   DO    what it is doing when all is good: coffee|reading|music|juggle|workout|plant|snack|stars|wink
 // The board only draws, plus what has to work without the server: the no-data screen,
-// full refreshes against ghosting, and the blink.
+// full refreshes against ghosting, the blink and the activity animations.
 // render_dashboard.py mirrors drawScreen() to preview it on a PC: keep them in sync.
 
 #include <WiFi.h>
@@ -92,8 +93,97 @@ void hatch(int x, int y, int w, int h, int step, uint16_t c) {
       if ((xx + yy) % step == 0) display.drawPixel(xx, yy, c);
 }
 
+// ---------- idle activities: props, f = animation frame 0/1 ----------
+void note(int x, int y, uint16_t c) {  // a music note
+  display.fillCircle(x, y, 2, c);
+  display.drawFastVLine(x + 2, y - 7, 7, c);
+  display.drawLine(x + 2, y - 7, x + 5, y - 4, c);
+}
+
+void sparkle(int x, int y, int r, uint16_t c) {  // four-pointed star
+  display.drawFastHLine(x - r, y, 2 * r + 1, c);
+  display.drawFastVLine(x, y - r, 2 * r + 1, c);
+  if (r > 2) display.fillRect(x - 1, y - 1, 3, 3, c);
+}
+
+void drawAct(const String& act, int f, uint16_t fg, uint16_t bg) {
+  if (act == "coffee") {  // mug in the right hand, steam rising
+    thick(57, 52, 61, 50, 3, fg);
+    display.fillRoundRect(59, 43, 7, 10, 2, fg);
+    display.drawRect(65, 45, 4, 5, fg);
+    for (int i = 0; i < 2; i++)
+      for (int y = 31; y < 41; y++) display.drawPixel(60 + 4 * i + (y / 3 + i + f) % 2, y, fg);
+  } else if (act == "reading") {  // open book over the drive bays, a page turning
+    display.fillRect(19, 49, 33, 14, bg);
+    display.drawRect(19, 49, 17, 14, fg);
+    display.drawRect(35, 49, 17, 14, fg);
+    for (int y = 53; y <= 59; y += 3) {
+      display.drawFastHLine(22, y, 11, fg);
+      display.drawFastHLine(38, y, 11, fg);
+    }
+    if (f) {
+      display.fillTriangle(35, 49, 35, 62, 43, 46, bg);
+      display.drawLine(35, 49, 43, 46, fg);
+      display.drawLine(43, 46, 35, 62, fg);
+    }
+  } else if (act == "music") {  // headphones, notes floating up
+    display.drawCircleHelper(35, 23, 21, 1 | 2, fg);
+    display.drawCircleHelper(35, 23, 22, 1 | 2, fg);
+    display.fillRoundRect(8, 24, 6, 14, 2, fg);
+    display.fillRoundRect(56, 24, 6, 14, 2, fg);
+    note(62, 18 - 6 * f, fg);
+    note(4, 12 + 6 * f, fg);
+  } else if (act == "juggle") {  // bits: 1 = full, 0 = hollow
+    thick(12, 40, 5, 22, 3, fg);
+    thick(58, 40, 65, 22, 3, fg);
+    const int up[][2] = {{10, 12}, {35, 3}, {60, 12}}, down[][2] = {{20, 5}, {35, 12}, {50, 5}};
+    for (int i = 0; i < 3; i++) {
+      const int* b = f ? up[i] : down[i];
+      display.fillCircle(b[0], b[1], 3, fg);
+      if (i == 1) display.fillCircle(b[0], b[1], 1, bg);
+    }
+  } else if (act == "workout") {  // dumbbell over the head
+    int y = f ? 5 : 11;
+    thick(12, 40, 9, y, 3, fg);
+    thick(58, 40, 61, y, 3, fg);
+    display.fillRect(4, y - 1, 62, 3, fg);
+    display.fillRect(1, y - 5, 5, 11, fg);
+    display.fillRect(64, y - 5, 5, 11, fg);
+  } else if (act == "plant") {  // a little plant on the left that grows a flower
+    display.fillTriangle(0, 61, 10, 61, 8, 71, fg);
+    display.fillTriangle(0, 61, 2, 71, 8, 71, fg);
+    int top = f ? 40 : 50;
+    display.drawFastVLine(5, top, 61 - top, fg);
+    display.fillCircle(3, top + 6, 2, fg);
+    display.fillCircle(7, top + 9, 2, fg);
+    if (f) {
+      display.fillCircle(5, top - 2, 4, fg);
+      display.fillCircle(5, top - 2, 1, bg);
+    } else display.fillCircle(5, top, 2, fg);
+  } else if (act == "snack") {  // cookie, bite taken on the second frame
+    thick(57, 52, 60, 46, 3, fg);
+    display.fillCircle(62, 41, 6, fg);
+    display.drawPixel(60, 39, bg);
+    display.drawPixel(64, 43, bg);
+    display.drawPixel(62, 37, bg);
+    if (f) {
+      display.fillCircle(57, 37, 3, bg);
+      display.drawPixel(60, 56, fg);  // crumbs
+      display.drawPixel(63, 60, fg);
+      display.drawPixel(58, 63, fg);
+    }
+  } else if (act == "stars") {  // twinkling stars above
+    const int pts[][2] = {{5, 7}, {21, 4}, {50, 5}, {63, 15}, {5, 42}, {63, 32}};
+    for (int i = 0; i < 6; i++) sparkle(pts[i][0], pts[i][1], (i + f) % 2 ? 3 : 1, fg);
+  } else if (act == "wink") {  // sparkle by the eye
+    sparkle(62, 20, f ? 5 : 2, fg);
+    sparkle(66, 30, f ? 1 : 2, fg);
+  }
+}
+
 // ---------- the pet ----------
-void drawPet(const String& mood, const String& acc, const String& hat, bool eyesShut, bool dark) {
+void drawPet(const String& mood, const String& acc, const String& hat, bool eyesShut, bool dark,
+             const String& act, int frame) {
   uint16_t fg = dark ? WHITE : BLACK, bg = dark ? BLACK : WHITE;
 
   if (acc.indexOf("umbrella") >= 0) {  // drawn first: the case covers the handle
@@ -141,9 +231,20 @@ void drawPet(const String& mood, const String& acc, const String& hat, bool eyes
     else if (mood == "hurt") {
       display.drawCircle(ex, 32, 4, fg);
       display.drawCircle(ex, 32, 1, fg);
-    } else if (mood == "popcorn") {  // looking up at the film
+    } else if (mood == "popcorn" || act == "juggle" || act == "stars") {  // looking up
       display.fillCircle(ex, 30, 3, fg);
       display.drawPixel(ex, 28, bg);
+    } else if (act == "coffee" || act == "music" || (act == "wink" && frame && ex == 43)) {  // ^ ^
+      display.drawCircleHelper(ex, 33, 3, 1 | 2, fg);
+      display.drawCircleHelper(ex, 34, 3, 1 | 2, fg);
+    } else if (act == "reading") display.fillCircle(ex, 35, 2, fg);  // looking down
+    else if (act == "workout") {  // > <
+      int s = ex == 27 ? 1 : -1;
+      thick(ex - 3 * s, 29, ex + 2 * s, 32, 2, fg);
+      thick(ex + 2 * s, 32, ex - 3 * s, 35, 2, fg);
+    } else if (act == "plant") {  // looking at the plant
+      display.fillCircle(ex - 1, 32, 3, fg);
+      display.drawPixel(ex - 2, 31, bg);
     } else {
       display.fillCircle(ex, 32, 3, fg);
       display.drawPixel(ex + 1, 31, bg);
@@ -163,7 +264,10 @@ void drawPet(const String& mood, const String& acc, const String& hat, bool eyes
   }
 
   // mouth and extras
-  if (mood == "happy" || mood == "wave") {
+  if (act == "workout") display.fillRect(30, 40, 11, 3, fg);
+  else if (act == "stars") display.drawCircle(35, 41, 2, fg);
+  else if (act == "snack" && frame) display.fillCircle(35, 40, 3, fg);  // chewing
+  else if (mood == "happy" || mood == "wave") {
     display.drawCircleHelper(35, 36, 6, 4 | 8, fg);
     display.drawCircleHelper(35, 36, 5, 4 | 8, fg);
   } else if (mood == "warn" || mood == "busy") display.fillRect(31, 41, 8, 2, fg);
@@ -218,6 +322,7 @@ void drawPet(const String& mood, const String& acc, const String& hat, bool eyes
     thick(35, 51, 35, 73, 3, fg);
     thick(42, 51, 40, 73, 3, fg);
   }
+  if (act.length()) drawAct(act, frame, fg, bg);
   if (mood == "gone") {
     hatch(12, 18, 46, 53, 3, bg);
     display.setFont(&FreeSansBold12pt7b);
@@ -228,7 +333,7 @@ void drawPet(const String& mood, const String& acc, const String& hat, bool eyes
 }
 
 // ---------- the whole screen ----------
-void drawScreen(const String& p, bool stale, bool eyesShut) {
+void drawScreen(const String& p, bool stale, bool eyesShut, int frame) {
   String mood = stale ? "gone" : field(p, "MOOD");
   bool dark = stale || field(p, "DARK") == "1";
   uint16_t fg = dark ? WHITE : BLACK;
@@ -236,7 +341,7 @@ void drawScreen(const String& p, bool stale, bool eyesShut) {
   display.fillScreen(WHITE);
   if (dark) display.fillRect(0, 0, display.width(), 76, BLACK);
 
-  drawPet(mood, field(p, "ACC"), stale ? "" : field(p, "HAT"), eyesShut, dark);
+  drawPet(mood, field(p, "ACC"), stale ? "" : field(p, "HAT"), eyesShut, dark, stale ? "" : field(p, "DO"), frame);
   fitText(70, 30, 178, stale ? "No data" : field(p, "T1"), TITLE, 3, fg);
   fitText(70, 50, 178, stale ? "Last update " + field(p, "TIME") : field(p, "T2"), SUB, 2, fg);
   fitText(70, 67, 178, stale ? "SERVER OR SCRIPT DOWN?" : field(p, "T3"), SMALL, 1, fg);
@@ -273,12 +378,12 @@ void drawScreen(const String& p, bool stale, bool eyesShut) {
   fitText(display.width() - 3, 118, display.width() - x - 6, right, SMALL, 1, BLACK, 2);
 }
 
-void render(const String& p, bool stale, bool eyesShut, bool full) {
+void render(const String& p, bool stale, bool eyesShut, bool full, int frame = 1) {
   if (full) display.setFullWindow();
   else display.setPartialWindow(0, 0, display.width(), display.height());
   display.firstPage();
   do {
-    drawScreen(p, stale, eyesShut);
+    drawScreen(p, stale, eyesShut, frame);
   } while (display.nextPage());
 }
 
@@ -293,6 +398,11 @@ void show(const String& p, bool stale) {
   if (full) {
     partials = 0;
     render(p, stale, false, true);
+  } else if (!stale && field(p, "DO").length()) {
+    for (int f = 0; f < 4; f++) {  // the activity's two poses back and forth, resting on the second
+      render(p, stale, false, false, f % 2);
+      delay(300);
+    }
   } else {
     if (!stale && mood != "sleep") render(p, stale, true, false);  // blink: eyes shut for one frame
     render(p, stale, false, false);

@@ -243,8 +243,35 @@ build() {  # prints the payload; $1 = mode (loop|goodbye)
         fi
     fi
 
+    # --- something to do when all is good: a new random activity every 15 minutes, never the same twice
+    #     in a row. "top" ones need the space above the head (no hat, umbrella or snow cap), "clear" ones a
+    #     clear sky when there is weather. ---
+    local acts=(   # name|caption|from hour|to hour|needs     (from > to wraps past midnight)
+        "coffee|Coffee break|7|11|"        "snack|Snack time|11|18|"         "reading|Reading the logs|0|24|"
+        "music|Vibing|0|24|top"            "juggle|Juggling bits|9|22|top"   "workout|Lifting bytes|9|21|top"
+        "plant|Growing a plant|8|20|"      "stars|Counting stars|20|1|top clear"
+        "wink|Looking sharp|0|24|"         "|All good|0|24|"
+    )
+    local a name cap from to needs fits=() act="" aslot="" last=""
+    for a in "${acts[@]}"; do
+        IFS='|' read -r name cap from to needs <<< "$a"
+        if [ "$from" -lt "$to" ]; then [ "$hour" -ge "$from" ] && [ "$hour" -lt "$to" ] || continue
+        else [ "$hour" -ge "$from" ] || [ "$hour" -lt "$to" ] || continue; fi
+        [[ $needs == *top* ]] && { [ -n "$hat" ] || [[ $acc =~ umbrella|frost ]]; } && continue
+        [[ $needs == *clear* ]] && [ -n "$wcode" ] && [ "$wword" != CLEAR ] && continue
+        fits+=("$name|$cap")
+    done
+    [ -f "$STATE_DIR/activity" ] && IFS=' ' read -r aslot last < "$STATE_DIR/activity"
+    for a in "${fits[@]}"; do [ "$aslot" = $(( t / 900 )) ] && [ "$a" = "$last" ] && act=$a; done   # still its turn
+    if [ -z "$act" ]; then
+        local others=(); for a in "${fits[@]}"; do [ "$a" != "$last" ] && others+=("$a"); done
+        RANDOM=$t   # seeded by the time, so tests are repeatable
+        act=${others[RANDOM % ${#others[@]}]}
+        echo "$(( t / 900 )) $act" > "$STATE_DIR/activity"
+    fi
+
     # --- pick one state, most important first ---
-    local mood dark=0 line
+    local mood dark=0 line doing=""
     local backups="No backup seen yet"; [ -n "$ok_ts" ] && backups="Backups OK, $(ago "$ok_ts")"
     local main=""
     [ -n "$main_pct" ] && main="MAIN ${main_pct}% ${main_temp}C"
@@ -270,12 +297,12 @@ build() {  # prints the payload; $1 = mode (loop|goodbye)
         mood=sleep; line="Sleeping|Until $NIGHT_END:00 - all good|$backups"
     elif [ -n "$news" ]; then mood=happy; line="All good|$backups|$news"
     elif [ -n "$diary" ]; then mood=happy; line="All good|Dear diary, this week:|$diary"
-    else mood=happy; line="All good|$backups|$main$outside"; fi
+    else mood=happy; line="${act#*|}|$backups|$main$outside"; doing=${act%%|*}; fi
 
     IFS='|' read -r t1 t2 t3 <<< "$line"
     { echo "MOOD=$mood"; echo "DARK=$dark"; echo "T1=$t1"; echo "T2=$t2"; echo "T3=$t3"
       echo "C1=CPU|${cpu:---}%"; echo "C2=CPU TEMP|${ctemp:---}C"; echo "C3=RAM|${ram:---}%"; echo "C4=CACHE|${cache_pct:---}%"
-      echo "UP=${up:---}"; echo "APPS=${apps:---}"; echo "STREAK=$(streak)"; echo "ACC=$acc"; echo "HAT=$hat"; echo "TIME=$(hm "$t")"
+      echo "UP=${up:---}"; echo "APPS=${apps:---}"; echo "STREAK=$(streak)"; echo "ACC=$acc"; echo "HAT=$hat"; echo "DO=$doing"; echo "TIME=$(hm "$t")"
     } | LC_ALL=C tr -cd '\n\40-\176'   # the display fonts are plain ASCII
 }
 

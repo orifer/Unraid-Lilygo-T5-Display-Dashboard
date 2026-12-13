@@ -6,7 +6,7 @@ server-shaped pet. Its face and the top half of the screen change with what's ha
 
 | State | When | Looks like |
 |---|---|---|
-| All good | nothing to report | smiling; weather on the small line |
+| All good | nothing to report | smiling and up to something (below); weather on the small line |
 | Alert | failed or overdue backup, disk error, unread Unraid alert | top turns black, X eyes |
 | Warning | disk or CPU hot, cache or main disk almost full | flat mouth, sweat drop |
 | Backing up | the backup disk is spinning, until a backup result arrives (3 h at most) | focused eyes, GB copied so far |
@@ -16,8 +16,13 @@ server-shaped pet. Its face and the top half of the screen change with what's ha
 | Goodbye | clean shutdown | waving |
 | No data | nothing received for 15 min (decided by the board) | faded pet, numbers struck out |
 
-The pet blinks when an update arrives, wears an umbrella when it rains outside, sunglasses on warm sunny
-days and a snow cap when it's freezing.
+When all is good it keeps itself busy: every 15 minutes it picks something new to do, and acts it out in a
+little animation each time an update arrives. Coffee in the morning, a snack in the afternoon, stars on clear
+evenings; any time it may read the logs, listen to music, juggle bits, lift weights, grow a plant or wink at you.
+Sometimes it just sits there, all good.
+
+In the other states it blinks when an update arrives. Whatever it's doing, it wears an umbrella when it rains
+outside, sunglasses on warm sunny days and a snow cap when it's freezing.
 
 It also remembers. After a year together it wears glasses; after an Unraid upgrade, a top hat with the
 new version for a week. Milestones (30/100/365 days up, 10/52/100 good backups, 30/100 days without an
@@ -44,6 +49,7 @@ APPS=14/16
 STREAK=11101111       last 8 weeks of backups, oldest first: 1 ok, 0 failed, - none
 ACC=umbrella          umbrella, frost, shades, glasses, medal
 HAT=7.4               top hat with this text (after an Unraid upgrade)
+DO=coffee             idle activity: coffee, reading, music, juggle, workout, plant, snack, stars, wink
 TIME=14:05
 ```
 

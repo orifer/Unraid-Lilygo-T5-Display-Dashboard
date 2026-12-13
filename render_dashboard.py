@@ -238,7 +238,7 @@ def hatch(d, x, y, w, h, step, c):
                 d.drawPixel(xx, yy, c)
 
 
-def drawPet(d, mood, acc, hat, eyesShut, dark):
+def drawPet(d, mood, acc, hat, eyesShut, dark, act="", frame=1):
     fg, bg = (WHITE, BLACK) if dark else (BLACK, WHITE)
     if "umbrella" in acc:
         d.fillCircle(35, 16, 15, fg)
@@ -273,8 +273,16 @@ def drawPet(d, mood, acc, hat, eyesShut, dark):
         elif mood == "busy": d.fillRect(ex - 4, 31, 8, 3, fg)
         elif mood == "hurt":
             d.drawCircle(ex, 32, 4, fg); d.drawCircle(ex, 32, 1, fg)
-        elif mood == "popcorn":
+        elif mood == "popcorn" or act in ("juggle", "stars"):
             d.fillCircle(ex, 30, 3, fg); d.drawPixel(ex, 28, bg)
+        elif act in ("coffee", "music") or (act == "wink" and frame and ex == 43):
+            d.drawCircleHelper(ex, 33, 3, 1 | 2, fg); d.drawCircleHelper(ex, 34, 3, 1 | 2, fg)
+        elif act == "reading": d.fillCircle(ex, 35, 2, fg)
+        elif act == "workout":
+            s = 1 if ex == 27 else -1
+            thick(d, ex - 3 * s, 29, ex + 2 * s, 32, 2, fg); thick(d, ex + 2 * s, 32, ex - 3 * s, 35, 2, fg)
+        elif act == "plant":
+            d.fillCircle(ex - 1, 32, 3, fg); d.drawPixel(ex - 2, 31, bg)
         else:
             d.fillCircle(ex, 32, 3, fg); d.drawPixel(ex + 1, 31, bg)
     if "glasses" in acc and "shades" not in acc and mood != "gone":
@@ -283,7 +291,10 @@ def drawPet(d, mood, acc, hat, eyesShut, dark):
         d.fillRoundRect(21, 28, 12, 8, 3, fg); d.fillRoundRect(37, 28, 12, 8, 3, fg)
         d.fillRect(33, 30, 4, 2, fg); d.drawPixel(24, 30, bg); d.drawPixel(40, 30, bg)
 
-    if mood in ("happy", "wave"):
+    if act == "workout": d.fillRect(30, 40, 11, 3, fg)
+    elif act == "stars": d.drawCircle(35, 41, 2, fg)
+    elif act == "snack" and frame: d.fillCircle(35, 40, 3, fg)
+    elif mood in ("happy", "wave"):
         d.drawCircleHelper(35, 36, 6, 4 | 8, fg); d.drawCircleHelper(35, 36, 5, 4 | 8, fg)
     elif mood in ("warn", "busy"): d.fillRect(31, 41, 8, 2, fg)
     elif mood == "panic": d.drawCircle(35, 41, 3, fg)
@@ -312,19 +323,83 @@ def drawPet(d, mood, acc, hat, eyesShut, dark):
         d.drawLine(20, 50, 25, 74, fg); d.drawLine(50, 50, 45, 74, fg)
         d.drawFastHLine(20, 50, 31, fg); d.drawFastHLine(25, 74, 21, fg)
         thick(d, 28, 51, 30, 73, 3, fg); thick(d, 35, 51, 35, 73, 3, fg); thick(d, 42, 51, 40, 73, 3, fg)
+    if act: drawAct(d, act, frame, fg, bg)
     if mood == "gone":
         hatch(d, 12, 18, 46, 53, 3, bg)
         d.setFont(SB12); d.setTextColor(fg); d.setCursor(28, 43); d.print("?")
 
 
-def drawScreen(d, p, stale=False, eyesShut=False):
+def note(d, x, y, c):  # a music note
+    d.fillCircle(x, y, 2, c); d.drawFastVLine(x + 2, y - 7, 7, c); d.drawLine(x + 2, y - 7, x + 5, y - 4, c)
+
+
+def sparkle(d, x, y, r, c):  # four-pointed star
+    d.drawFastHLine(x - r, y, 2 * r + 1, c); d.drawFastVLine(x, y - r, 2 * r + 1, c)
+    if r > 2: d.fillRect(x - 1, y - 1, 3, 3, c)
+
+
+def drawAct(d, act, f, fg, bg):  # props for the idle activities; f = animation frame 0/1
+    if act == "coffee":  # mug in the right hand, steam rising
+        thick(d, 57, 52, 61, 50, 3, fg)
+        d.fillRoundRect(59, 43, 7, 10, 2, fg); d.drawRect(65, 45, 4, 5, fg)
+        for i, x in enumerate((60, 64)):
+            for y in range(31, 41):
+                d.drawPixel(x + ((y // 3 + i + f) % 2), y, fg)
+    elif act == "reading":  # open book over the drive bays, a page turning
+        d.fillRect(19, 49, 33, 14, bg)
+        d.drawRect(19, 49, 17, 14, fg); d.drawRect(35, 49, 17, 14, fg)
+        for y in (53, 56, 59):
+            d.drawFastHLine(22, y, 11, fg); d.drawFastHLine(38, y, 11, fg)
+        if f:
+            d.fillTriangle(35, 49, 35, 62, 43, 46, bg); d.drawLine(35, 49, 43, 46, fg); d.drawLine(43, 46, 35, 62, fg)
+    elif act == "music":  # headphones, notes floating up
+        for r in (21, 22):
+            d.drawCircleHelper(35, 23, r, 1 | 2, fg)
+        d.fillRoundRect(8, 24, 6, 14, 2, fg); d.fillRoundRect(56, 24, 6, 14, 2, fg)
+        note(d, 62, 18 - 6 * f, fg); note(d, 4, 12 + 6 * f, fg)
+    elif act == "juggle":  # bits: 1 = full, 0 = hollow
+        thick(d, 12, 40, 5, 22, 3, fg); thick(d, 58, 40, 65, 22, 3, fg)
+        balls = ((10, 12), (35, 3), (60, 12)) if f else ((20, 5), (35, 12), (50, 5))
+        for i, (x, y) in enumerate(balls):
+            d.fillCircle(x, y, 3, fg)
+            if i == 1: d.fillCircle(x, y, 1, bg)
+    elif act == "workout":  # dumbbell over the head
+        y = 5 if f else 11
+        thick(d, 12, 40, 9, y, 3, fg); thick(d, 58, 40, 61, y, 3, fg)
+        d.fillRect(4, y - 1, 62, 3, fg); d.fillRect(1, y - 5, 5, 11, fg); d.fillRect(64, y - 5, 5, 11, fg)
+    elif act == "plant":  # a little plant on the left that grows a flower
+        d.fillTriangle(0, 61, 10, 61, 8, 71, fg); d.fillTriangle(0, 61, 2, 71, 8, 71, fg)
+        top = 40 if f else 50
+        d.drawFastVLine(5, top, 61 - top, fg)
+        d.fillCircle(3, top + 6, 2, fg); d.fillCircle(7, top + 9, 2, fg)
+        if f:
+            d.fillCircle(5, top - 2, 4, fg); d.fillCircle(5, top - 2, 1, bg)
+        else: d.fillCircle(5, top, 2, fg)
+    elif act == "snack":  # cookie, bite taken on the second frame
+        thick(d, 57, 52, 60, 46, 3, fg)
+        d.fillCircle(62, 41, 6, fg)
+        for x, y in ((60, 39), (64, 43), (62, 37)): d.drawPixel(x, y, bg)
+        if f:
+            d.fillCircle(57, 37, 3, bg)
+            for x, y in ((60, 56), (63, 60), (58, 63)): d.drawPixel(x, y, fg)
+    elif act == "stars":  # twinkling stars above
+        pts = ((5, 7), (21, 4), (50, 5), (63, 15), (5, 42), (63, 32))
+        for i, (x, y) in enumerate(pts):
+            sparkle(d, x, y, 3 if (i + f) % 2 else 1, fg)
+    elif act == "wink":  # sparkle by the eye
+        sparkle(d, 62, 20, 5 if f else 2, fg)
+        sparkle(d, 66, 30, 1 if f else 2, fg)
+
+
+def drawScreen(d, p, stale=False, eyesShut=False, frame=1):
     mood = "gone" if stale else field(p, "MOOD")
     dark = stale or field(p, "DARK") == "1"
     fg = WHITE if dark else BLACK
     d.fillScreen(WHITE)
     if dark: d.fillRect(0, 0, d.width, 76, BLACK)
 
-    drawPet(d, mood, field(p, "ACC"), "" if stale else field(p, "HAT"), eyesShut, dark)
+    drawPet(d, mood, field(p, "ACC"), "" if stale else field(p, "HAT"), eyesShut, dark,
+            "" if stale else field(p, "DO"), frame)
     fitText(d, 70, 30, 178, "No data" if stale else field(p, "T1"), TITLE, fg)
     fitText(d, 70, 50, 178, "Last update " + field(p, "TIME") if stale else field(p, "T2"), SUB, fg)
     fitText(d, 70, 67, 178, "SERVER OR SCRIPT DOWN?" if stale else field(p, "T3"), SMALL, fg)
